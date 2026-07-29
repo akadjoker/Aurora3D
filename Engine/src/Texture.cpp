@@ -1,0 +1,165 @@
+/** ****************************************************************************
+  Texture / TextureManager implementation.
+**************************************************************************** */
+#include "Aurora/Texture.h"
+#include "Aurora/Log.h"
+#include "Aurora/GLStateCacheManager.h"
+
+namespace Aurora
+{
+
+static GLenum pixelFormatToGL(PixelFormat pf, GLenum& format, GLenum& type, int& channels)
+{
+    switch (pf)
+    {
+        case PF_R8:
+            format = GL_RED; type = GL_UNSIGNED_BYTE; channels = 1; return GL_RED;
+        case PF_R8G8B8:
+            format = GL_RGB; type = GL_UNSIGNED_BYTE; channels = 3; return GL_RGB;
+        case PF_R8G8B8A8:
+            format = GL_RGBA; type = GL_UNSIGNED_BYTE; channels = 4; return GL_RGBA;
+        case PF_A8R8G8B8:
+            format = GL_BGRA; type = GL_UNSIGNED_BYTE; channels = 4; return GL_RGBA;
+        case PF_DEPTH16:
+            format = GL_DEPTH_COMPONENT; type = GL_UNSIGNED_SHORT; channels = 1; return GL_DEPTH_COMPONENT16;
+        case PF_DEPTH24:
+            format = GL_DEPTH_COMPONENT; type = GL_UNSIGNED_INT; channels = 1; return GL_DEPTH_COMPONENT24;
+        case PF_DEPTH32:
+            format = GL_DEPTH_COMPONENT; type = GL_FLOAT; channels = 1; return GL_DEPTH_COMPONENT32F;
+        default:
+            format = GL_RGBA; type = GL_UNSIGNED_BYTE; channels = 4; return GL_RGBA;
+    }
+}
+
+static void glFilterFromTextureFilter(TextureFilter filter, GLint& minFilter, GLint& magFilter)
+{
+    switch (filter)
+    {
+        case TFO_POINT:     minFilter = GL_NEAREST; magFilter = GL_NEAREST; break;
+        case TFO_BILINEAR:  minFilter = GL_LINEAR;   magFilter = GL_LINEAR; break;
+        case TFO_TRILINEAR: minFilter = GL_LINEAR_MIPMAP_LINEAR; magFilter = GL_LINEAR; break;
+    }
+}
+
+static GLint glWrapFromAddressMode(TextureAddressMode mode)
+{
+    switch (mode)
+    {
+        case TAM_WRAP:   return GL_REPEAT;
+        case TAM_CLAMP:  return GL_CLAMP_TO_EDGE;
+        case TAM_MIRROR: return GL_MIRRORED_REPEAT;
+    }
+    return GL_REPEAT;
+}
+
+Texture::Texture(const std::string& name, TextureType type)
+    : mName(name), mType(type), mTexture(0), mWidth(0), mHeight(0), mDepth(0), mFormat(PF_UNKNOWN),
+      mFilter(TFO_TRILINEAR), mAddressMode(TAM_WRAP)
+{
+}
+
+Texture::~Texture()
+{
+    if (mTexture)
+        glDeleteTextures(1, &mTexture);
+}
+
+bool Texture::loadFromMemory(int width, int height, PixelFormat format, const unsigned char* data)
+{
+    mWidth = width;
+    mHeight = height;
+    mFormat = format;
+
+    GLenum glFormat, glType;
+    int channels;
+    GLenum internal = pixelFormatToGL(format, glFormat, glType, channels);
+
+    if (!mTexture)
+        glGenTextures(1, &mTexture);
+
+    GLint minFilter, magFilter;
+    glFilterFromTextureFilter(mFilter, minFilter, magFilter);
+    GLint wrap = glWrapFromAddressMode(mAddressMode);
+
+    glBindTexture(mType, mTexture);
+    glTexImage2D(mType, 0, internal, width, height, 0, glFormat, glType, data);
+    glTexParameteri(mType, GL_TEXTURE_MIN_FILTER, minFilter);
+    glTexParameteri(mType, GL_TEXTURE_MAG_FILTER, magFilter);
+    glTexParameteri(mType, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(mType, GL_TEXTURE_WRAP_T, wrap);
+    if (data && mFilter == TFO_TRILINEAR && format != PF_DEPTH16 && format != PF_DEPTH24 && format != PF_DEPTH32)
+        glGenerateMipmap(mType);
+    glBindTexture(mType, 0);
+
+    return true;
+}
+
+bool Texture::createDepthBuffer(int width, int height, PixelFormat depthFormat)
+{
+    mWidth = width;
+    mHeight = height;
+    mFormat = depthFormat;
+
+    GLenum glFormat, glType;
+    int channels;
+    GLenum internal = pixelFormatToGL(depthFormat, glFormat, glType, channels);
+
+    GLint minFilter, magFilter;
+    glFilterFromTextureFilter(mFilter, minFilter, magFilter);
+    GLint wrap = glWrapFromAddressMode(mAddressMode);
+
+    if (!mTexture)
+        glGenTextures(1, &mTexture);
+
+    glBindTexture(GL_TEXTURE_2D, mTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, internal, width, height, 0, GL_DEPTH_COMPONENT, glType, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    return true;
+}
+
+void Texture::bind(unsigned int unit) const
+{
+    GLStateCacheManager::getSingleton().bindGLTexture(mType, unit, mTexture);
+}
+
+Texture* TextureManager::createManual(const std::string& name, TextureType type)
+{
+    Texture* t = new Texture(name, type);
+    mTextures[name] = t;
+    return t;
+}
+
+Texture* TextureManager::getByName(const std::string& name) const
+{
+    auto it = mTextures.find(name);
+    return (it != mTextures.end()) ? it->second : nullptr;
+}
+
+void TextureManager::remove(const std::string& name)
+{
+    auto it = mTextures.find(name);
+    if (it != mTextures.end())
+    {
+        delete it->second;
+        mTextures.erase(it);
+    }
+}
+
+void TextureManager::removeAll()
+{
+    for (auto& kv : mTextures)
+        delete kv.second;
+    mTextures.clear();
+}
+
+TextureManager::~TextureManager()
+{
+    removeAll();
+}
+
+} // namespace Aurora
