@@ -1,6 +1,3 @@
-/** ****************************************************************************
-  Aurora Engine - base render target (window, texture, etc.).
-**************************************************************************** */
 #ifndef __Aurora_RenderTarget_H__
 #define __Aurora_RenderTarget_H__
 

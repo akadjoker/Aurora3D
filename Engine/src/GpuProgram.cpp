@@ -45,24 +45,22 @@ bool GpuProgram::compile()
     return true;
 }
 
-GLuint GpuProgramManager::linkProgram(GpuProgram* vertexProgram, GpuProgram* fragmentProgram)
+LinkedProgram* GpuProgramManager::linkProgram(GpuProgram* vertexProgram, GpuProgram* fragmentProgram)
 {
-    GLuint program = glCreateProgram();
-    glAttachShader(program, vertexProgram->getShaderHandle());
-    glAttachShader(program, fragmentProgram->getShaderHandle());
-    glLinkProgram(program);
+    LinkedProgram* lp = new LinkedProgram();
+    if (lp->link(vertexProgram, fragmentProgram))
+        return lp;
+    delete lp;
+    return nullptr;
+}
 
-    GLint ok;
-    glGetProgramiv(program, GL_LINK_STATUS, &ok);
-    if (!ok)
-    {
-        char log[1024];
-        glGetProgramInfoLog(program, 1024, nullptr, log);
-        Log::error("GPU program link error:\n%s", log);
-        glDeleteProgram(program);
-        return 0;
-    }
-    return program;
+LinkedProgram* GpuProgramManager::linkProgram(GpuProgram* vertexProgram, GpuProgram* geometryProgram, GpuProgram* fragmentProgram)
+{
+    LinkedProgram* lp = new LinkedProgram();
+    if (lp->link(vertexProgram, geometryProgram, fragmentProgram))
+        return lp;
+    delete lp;
+    return nullptr;
 }
 
 GpuProgram* GpuProgramManager::createProgram(const std::string& name, const std::string& source, GpuProgram::Type type)
@@ -124,6 +122,150 @@ void GpuProgramParameters::setNamedConstant(const std::string& name, float x, fl
 void GpuProgramParameters::setNamedConstant(const std::string& name, const float* m, size_t count)
 {
     mFloatConstants[name].assign(m, m + count);
+}
+
+// ===========================================================================
+// LinkedProgram
+// ===========================================================================
+
+LinkedProgram::LinkedProgram()
+    : mProgram(0), mLinked(false)
+{
+}
+
+LinkedProgram::~LinkedProgram()
+{
+    if (mProgram)
+        glDeleteProgram(mProgram);
+}
+
+bool LinkedProgram::link(GpuProgram* vertexProgram, GpuProgram* fragmentProgram)
+{
+    if (mProgram)
+    {
+        glDeleteProgram(mProgram);
+        mProgram = 0;
+        mLinked = false;
+        mUniforms.clear();
+    }
+
+    mProgram = glCreateProgram();
+    glAttachShader(mProgram, vertexProgram->getShaderHandle());
+    glAttachShader(mProgram, fragmentProgram->getShaderHandle());
+    glLinkProgram(mProgram);
+
+    GLint ok;
+    glGetProgramiv(mProgram, GL_LINK_STATUS, &ok);
+    if (!ok)
+    {
+        char log[1024];
+        glGetProgramInfoLog(mProgram, 1024, nullptr, log);
+        Log::error("LinkedProgram link error:\n%s", log);
+        return false;
+    }
+
+    mLinked = true;
+    extractUniforms();
+    return true;
+}
+
+bool LinkedProgram::link(GpuProgram* vertexProgram, GpuProgram* geometryProgram, GpuProgram* fragmentProgram)
+{
+    if (mProgram)
+    {
+        glDeleteProgram(mProgram);
+        mProgram = 0;
+        mLinked = false;
+        mUniforms.clear();
+    }
+
+    mProgram = glCreateProgram();
+    glAttachShader(mProgram, vertexProgram->getShaderHandle());
+    glAttachShader(mProgram, geometryProgram->getShaderHandle());
+    glAttachShader(mProgram, fragmentProgram->getShaderHandle());
+    glLinkProgram(mProgram);
+
+    GLint ok;
+    glGetProgramiv(mProgram, GL_LINK_STATUS, &ok);
+    if (!ok)
+    {
+        char log[1024];
+        glGetProgramInfoLog(mProgram, 1024, nullptr, log);
+        Log::error("LinkedProgram link error:\n%s", log);
+        return false;
+    }
+
+    mLinked = true;
+    extractUniforms();
+    return true;
+}
+
+void LinkedProgram::extractUniforms()
+{
+    GLint numUniforms = 0;
+    glGetProgramiv(mProgram, GL_ACTIVE_UNIFORMS, &numUniforms);
+
+    for (GLint i = 0; i < numUniforms; i++)
+    {
+        char name[256];
+        GLsizei length = 0;
+        GLint size = 0;
+        GLenum type = 0;
+        glGetActiveUniform(mProgram, i, 256, &length, &size, &type, name);
+
+        GLint loc = glGetUniformLocation(mProgram, name);
+        if (loc >= 0)
+            mUniforms[name] = loc;
+    }
+}
+
+void LinkedProgram::bind() const
+{
+    glUseProgram(mProgram);
+}
+
+void LinkedProgram::bindParameters(const GpuProgramParameters& params)
+{
+    for (const auto& kv : params.getFloatConstants())
+    {
+        auto it = mUniforms.find(kv.first);
+        if (it == mUniforms.end()) continue;
+
+        GLint loc = it->second;
+        const auto& v = kv.second;
+
+        if      (v.size() == 1)  glUniform1f(loc, v[0]);
+        else if (v.size() == 2)  glUniform2f(loc, v[0], v[1]);
+        else if (v.size() == 3)  glUniform3f(loc, v[0], v[1], v[2]);
+        else if (v.size() == 4)  glUniform4f(loc, v[0], v[1], v[2], v[3]);
+        else if (v.size() == 16) glUniformMatrix4fv(loc, 1, GL_FALSE, v.data());
+    }
+}
+
+void LinkedProgram::setUniformMat4(GLint loc, const Mat4& m) const
+{
+    if (loc >= 0) glUniformMatrix4fv(loc, 1, GL_FALSE, m.x);
+}
+
+void LinkedProgram::setUniform3f(GLint loc, float x, float y, float z) const
+{
+    if (loc >= 0) glUniform3f(loc, x, y, z);
+}
+
+void LinkedProgram::setUniform1f(GLint loc, float v) const
+{
+    if (loc >= 0) glUniform1f(loc, v);
+}
+
+void LinkedProgram::setUniform1i(GLint loc, int v) const
+{
+    if (loc >= 0) glUniform1i(loc, v);
+}
+
+GLint LinkedProgram::getUniformLocation(const std::string& name) const
+{
+    auto it = mUniforms.find(name);
+    return (it != mUniforms.end()) ? it->second : -1;
 }
 
 } // namespace Aurora

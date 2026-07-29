@@ -50,7 +50,7 @@ static GLenum sceneBlendFactorToGL(SceneBlendFactor f)
 }
 
 RenderSystem::RenderSystem()
-    : mWidth(0), mHeight(0), mStateCache(nullptr), mVAO(0), mBoundProgram(0)
+    : mWidth(0), mHeight(0), mStateCache(nullptr), mVAO(0), mBoundProgram(nullptr)
 {
     mProjection = Mat4();
     mView = Mat4();
@@ -181,11 +181,14 @@ void RenderSystem::applyPass(Pass* pass)
 {
     if (!pass) return;
 
-    if (pass->getProgramHandle() == 0 && !pass->hasFailedToLink())
+    if (!pass->getLinkedProgram() && !pass->hasFailedToLink())
         pass->createGpuProgram();
 
-    mBoundProgram = pass->getProgramHandle();
-    mStateCache->useGLProgram(mBoundProgram);
+    mBoundProgram = pass->getLinkedProgram();
+    if (!mBoundProgram) return;
+
+    mBoundProgram->bind();
+    mStateCache->useGLProgram(mBoundProgram->getProgramHandle());
     mStateCache->setDepthMask(pass->getDepthWrite());
     mStateCache->setDepthTest(pass->getDepthCheck());
     mStateCache->setCullFace(pass->getCullingMode() != CULL_NONE);
@@ -201,56 +204,19 @@ void RenderSystem::applyPass(Pass* pass)
         mStateCache->setBlend(false);
     }
 
-    // Apply texture units
+    // Bind textures and set sampler uniforms
     for (const auto& tu : pass->getTextureUnits())
     {
         if (tu.texture)
         {
             mStateCache->bindGLTexture(tu.texture->getType(), tu.unit, tu.texture->getHandle());
-            setUniform1i(tu.samplerName, tu.unit);
+            mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation(tu.samplerName), tu.unit);
         }
     }
 
-    applyPassParameters(pass);
-}
-
-GLint RenderSystem::getUniformLocation(const std::string& name)
-{
-    auto& programCache = mUniformLocationCache[mBoundProgram];
-    auto it = programCache.find(name);
-    if (it != programCache.end())
-        return it->second;
-
-    GLint loc = glGetUniformLocation(mBoundProgram, name.c_str());
-    programCache.emplace(name, loc);
-    return loc;
-}
-
-void RenderSystem::applyPassParameters(Pass* pass)
-{
-    // Apply named float constants from pass parameters to the currently bound program.
-    for (const auto& kv : pass->getVertexProgramParameters()->getFloatConstants())
-    {
-        GLint loc = getUniformLocation(kv.first);
-        if (loc < 0) continue;
-        const auto& v = kv.second;
-        if (v.size() == 1) glUniform1f(loc, v[0]);
-        else if (v.size() == 2) glUniform2f(loc, v[0], v[1]);
-        else if (v.size() == 3) glUniform3f(loc, v[0], v[1], v[2]);
-        else if (v.size() == 4) glUniform4f(loc, v[0], v[1], v[2], v[3]);
-        else if (v.size() == 16) glUniformMatrix4fv(loc, 1, GL_FALSE, v.data());
-    }
-    for (const auto& kv : pass->getFragmentProgramParameters()->getFloatConstants())
-    {
-        GLint loc = getUniformLocation(kv.first);
-        if (loc < 0) continue;
-        const auto& v = kv.second;
-        if (v.size() == 1) glUniform1f(loc, v[0]);
-        else if (v.size() == 2) glUniform2f(loc, v[0], v[1]);
-        else if (v.size() == 3) glUniform3f(loc, v[0], v[1], v[2]);
-        else if (v.size() == 4) glUniform4f(loc, v[0], v[1], v[2], v[3]);
-        else if (v.size() == 16) glUniformMatrix4fv(loc, 1, GL_FALSE, v.data());
-    }
+    // Apply material-level parameters (uLightDir, uTime, etc.)
+    mBoundProgram->bindParameters(*pass->getVertexProgramParameters());
+    mBoundProgram->bindParameters(*pass->getFragmentProgramParameters());
 }
 
 void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material)
@@ -260,14 +226,12 @@ void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material)
     Pass* pass = material ? material->getBestPass() : nullptr;
     applyPass(pass);
 
-    // No pass, or its program failed to link/create: nothing to draw with -
-    // a draw call with no active program is invalid in core profile.
-    if (!pass || mBoundProgram == 0) return;
+    if (!pass || !mBoundProgram) return;
 
-    // Set transform uniforms (per-object)
-    setUniformMat4("uProj", mProjection);
-    setUniformMat4("uView", mView);
-    setUniformMat4("uModel", mModel);
+    // Set per-frame transform uniforms via LinkedProgram (cached locations)
+    mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uProj"), mProjection);
+    mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uView"), mView);
+    mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uModel"), mModel);
 
     VertexData* vd = subMesh->vertexData;
     HardwareVertexBuffer* vb = vd->vertexBufferBinding->getBuffer(0);
@@ -344,30 +308,6 @@ void RenderSystem::destroyOcclusionQuery(HardwareOcclusionQuery* q)
         mOcclusionQueries.erase(it);
         delete q;
     }
-}
-
-void RenderSystem::setUniformMat4(const std::string& name, const Mat4& m)
-{
-    if (!mBoundProgram) return;
-    glUniformMatrix4fv(getUniformLocation(name), 1, GL_FALSE, m.x);
-}
-
-void RenderSystem::setUniform3f(const std::string& name, float x, float y, float z)
-{
-    if (!mBoundProgram) return;
-    glUniform3f(getUniformLocation(name), x, y, z);
-}
-
-void RenderSystem::setUniform1f(const std::string& name, float v)
-{
-    if (!mBoundProgram) return;
-    glUniform1f(getUniformLocation(name), v);
-}
-
-void RenderSystem::setUniform1i(const std::string& name, int v)
-{
-    if (!mBoundProgram) return;
-    glUniform1i(getUniformLocation(name), v);
 }
 
 } // namespace Aurora

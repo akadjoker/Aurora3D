@@ -59,7 +59,7 @@ public:
     GpuProgram* getFragmentProgram() const { return mFragmentProgram; }
 
     void createGpuProgram();
-    uint32 getProgramHandle() const { return mProgramHandle; }
+    LinkedProgram* getLinkedProgram() const { return mLinkedProgram; }
     bool hasFailedToLink() const { return mProgramLinkFailed; }
 
     void addTextureUnit(unsigned short unit, Texture* texture, const std::string& samplerName);
@@ -87,7 +87,7 @@ private:
     std::string mFragmentProgramName;
     GpuProgram* mVertexProgram;
     GpuProgram* mFragmentProgram;
-    uint32 mProgramHandle;
+    LinkedProgram* mLinkedProgram;
     bool mProgramLinkFailed;
 
     std::vector<PassTextureUnit> mTextureUnits;

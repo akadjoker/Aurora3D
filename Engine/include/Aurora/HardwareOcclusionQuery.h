@@ -1,6 +1,4 @@
-/** ****************************************************************************
-  Aurora-style HardwareOcclusionQuery.
-**************************************************************************** */
+
 #ifndef __HardwareOcclusionQuery_H__
 #define __HardwareOcclusionQuery_H__
 

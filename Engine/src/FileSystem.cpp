@@ -1,8 +1,4 @@
-/** ****************************************************************************
-  Aurora FileSystem base implementation (static methods only).
-  Platform-specific implementations inherit from FileSystem and provide
-  the actual I/O operations.
-**************************************************************************** */
+  
 #include "Aurora/FileSystem.h"
 
 namespace Aurora

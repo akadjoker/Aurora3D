@@ -95,9 +95,9 @@ void GrassApp::createMaterials()
     Pass* grassPass = mGrassMaterial->createTechnique()->createPass();
     grassPass->setVertexProgram("grass_vs");
     grassPass->setFragmentProgram("grass_fs");
-    grassPass->setDepthWrite(true);
+    grassPass->setDepthWrite(false);
     grassPass->setDepthCheck(true);
-    grassPass->setCullingMode(CULL_ANTICLOCKWISE);
+    grassPass->setCullingMode(CULL_NONE);
 
     mGroundMaterial = MaterialManager::getSingleton().create("GroundMaterial");
     Pass* groundPass = mGroundMaterial->createTechnique()->createPass();
@@ -183,8 +183,8 @@ void GrassApp::createGrassMesh()
         *indices++ = 3 + off;
         *indices++ = 1 + off;
         *indices++ = 0 + off;
-        *indices++ = 2 + off;
         *indices++ = 3 + off;
+        *indices++ = 1 + off;
     }
     ib->unlock();
     sm->indexData->indexBuffer = ib;

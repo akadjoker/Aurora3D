@@ -1,13 +1,13 @@
-/** ****************************************************************************
-  Aurora-style GpuProgram (GLSL shader program).
-**************************************************************************** */
+  
 #ifndef __GpuProgram_H__
 #define __GpuProgram_H__
 
 #include "Aurora/OpenGL.h"
+#include "Aurora/Math.h"
 #include <string>
 #include <vector>
 #include <map>
+#include <unordered_map>
 
 namespace Aurora
 {
@@ -54,6 +54,45 @@ private:
     std::map<std::string, std::vector<float>> mFloatConstants;
 };
 
+ 
+class LinkedProgram
+{
+public:
+    LinkedProgram();
+    ~LinkedProgram();
+
+    /** Linka vertex + fragment shaders. Extrai e cacheia uniform locations. */
+    bool link(GpuProgram* vertexProgram, GpuProgram* fragmentProgram);
+
+    /** Linka vertex + geometry + fragment shaders. */
+    bool link(GpuProgram* vertexProgram, GpuProgram* geometryProgram, GpuProgram* fragmentProgram);
+
+ 
+    void bind() const;
+
+    /** Aplica todas as float constants do params. */
+    void bindParameters(const GpuProgramParameters& params);
+
+    // --- Por location (para uniforms per-frame: uProj, uView, uModel) ---
+    void setUniformMat4(GLint loc, const Mat4& m) const;
+    void setUniform3f(GLint loc, float x, float y, float z) const;
+    void setUniform1f(GLint loc, float v) const;
+    void setUniform1i(GLint loc, int v) const;
+
+    /** Location cacheado, ou -1 se não existe. */
+    GLint getUniformLocation(const std::string& name) const;
+
+    GLuint getProgramHandle() const { return mProgram; }
+    bool isLinked() const { return mLinked; }
+
+private:
+    void extractUniforms();
+
+    GLuint mProgram;
+    bool mLinked;
+    std::unordered_map<std::string, GLint> mUniforms;
+};
+
 class GpuProgramManager
 {
 public:
@@ -70,10 +109,11 @@ public:
     void remove(const std::string& name);
     void removeAll();
 
-    // Links a compiled vertex+fragment shader pair into a GL program.
-    // Returns 0 on failure (logged internally) - keeps raw GL program
-    // creation out of Pass/Material, which only deal with names/handles.
-    static GLuint linkProgram(GpuProgram* vertexProgram, GpuProgram* fragmentProgram);
+    /** Linka vertex + fragment. Retorna nullptr se falhar. */
+    LinkedProgram* linkProgram(GpuProgram* vertexProgram, GpuProgram* fragmentProgram);
+
+    /** Linka vertex + geometry + fragment. Retorna nullptr se falhar. */
+    LinkedProgram* linkProgram(GpuProgram* vertexProgram, GpuProgram* geometryProgram, GpuProgram* fragmentProgram);
 
 private:
     GpuProgramManager() {}

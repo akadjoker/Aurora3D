@@ -10,7 +10,7 @@ namespace Aurora
 {
 
 Pass::Pass()
-    : mVertexProgram(nullptr), mFragmentProgram(nullptr), mProgramHandle(0), mProgramLinkFailed(false),
+    : mVertexProgram(nullptr), mFragmentProgram(nullptr), mLinkedProgram(nullptr), mProgramLinkFailed(false),
       mDepthWrite(true), mDepthCheck(true), mCullMode(CULL_ANTICLOCKWISE),
       mBlendEnabled(false), mBlendSrc(SBF_ONE), mBlendDst(SBF_ZERO)
 {
@@ -42,8 +42,8 @@ void Pass::createGpuProgram()
         return;
     }
 
-    mProgramHandle = GpuProgramManager::linkProgram(mVertexProgram, mFragmentProgram);
-    if (mProgramHandle == 0)
+    mLinkedProgram = GpuProgramManager::getSingleton().linkProgram(mVertexProgram, mFragmentProgram);
+    if (!mLinkedProgram)
         mProgramLinkFailed = true;
 }
 

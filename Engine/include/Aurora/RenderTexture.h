@@ -1,6 +1,3 @@
-/** ****************************************************************************
-  Aurora Engine - render-to-texture target (FBO).
-**************************************************************************** */
 #ifndef __Aurora_RenderTexture_H__
 #define __Aurora_RenderTexture_H__
 

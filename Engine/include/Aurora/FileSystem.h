@@ -1,8 +1,3 @@
-/** ****************************************************************************
-  Aurora Engine - cross-platform file system with resource search paths.
-  Abstract interface that must be implemented by platform-specific code.
-  The engine knows nothing about the underlying I/O implementation.
-**************************************************************************** */
 #ifndef __Aurora_FileSystem_H__
 #define __Aurora_FileSystem_H__
 

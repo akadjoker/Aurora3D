@@ -1,6 +1,4 @@
-/** ****************************************************************************
-  GLStateCacheManager implementation.
-**************************************************************************** */
+ 
 #include "Aurora/GLStateCacheManager.h"
 
 namespace Aurora

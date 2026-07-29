@@ -1,6 +1,3 @@
-/** ****************************************************************************
-  Aurora-style vertex declaration mapping to OpenGL vertex attributes.
-**************************************************************************** */
 #ifndef __VertexDeclaration_H__
 #define __VertexDeclaration_H__
 

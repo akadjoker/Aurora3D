@@ -1,7 +1,3 @@
-/** ****************************************************************************
-  Small Aurora-style buffer/render framework using SDL2 + OpenGL 3.3 Core.
-  Based on the Aurora 1.10 Grass sample architecture.
-**************************************************************************** */
 #ifndef __VertexBuffer_H__
 #define __VertexBuffer_H__
 
