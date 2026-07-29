@@ -116,6 +116,11 @@ BatchRenderer::BatchRenderer()
     , mWindowHeight(600)
     , mMvpLoc(-1)
     , mTexLoc(-1)
+    , mVAO(0)
+    , mVBO(nullptr)
+    , mIBO(nullptr)
+    , mProgram(nullptr)
+    , mWhiteTexture(0)
     , mFontTexture(0)
     , mStateCache(nullptr)
 {
@@ -146,14 +151,17 @@ bool BatchRenderer::Init(const Config& config)
     // Reserve matrix stack
     mMatrixStack.reserve(mConfig.stackDepth);
 
+    // Init state cache (must be before any GL setup calls)
+    mStateCache = &GLStateCacheManager::getSingleton();
+    mStateCache->initializeCache();
+
     // Setup OpenGL objects
     SetupShaders();
     SetupBuffers();
     SetupTexture();
     SetupFontTexture();
 
-    // Init state cache
-    mStateCache = &GLStateCacheManager::getSingleton();
+    // Setup default state
     mStateCache->setBlend(true);
     mStateCache->setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     mStateCache->setDepthTest(false);
@@ -172,6 +180,8 @@ bool BatchRenderer::Init(const Config& config)
 
 void BatchRenderer::Shutdown()
 {
+    delete mVBO;  mVBO = nullptr;
+    delete mIBO;  mIBO = nullptr;
     if (mVAO) { glDeleteVertexArrays(1, &mVAO); mVAO = 0; }
     if (mWhiteTexture) { glDeleteTextures(1, &mWhiteTexture); mWhiteTexture = 0; }
     if (mFontTexture)
@@ -650,9 +660,11 @@ void BatchRenderer::FlushBatch()
 
     clock_t start = clock();
 
-    // Upload vertex data (orphaning technique for better performance)
+    // Upload vertex data via HardwareBuffer (lock → memcpy → unlock = uploadToGPU)
     size_t vertexBufferSize = mVertices.size() * sizeof(Vertex);
-    m_vbo.Upload(mVertices.data(), vertexBufferSize, 0);
+    mVBO->lock();
+    memcpy(mVBO->getDataPtr(), mVertices.data(), vertexBufferSize);
+    mVBO->unlock();
 
     // Generate indices for quads
     mIndices.clear();
@@ -682,11 +694,13 @@ void BatchRenderer::FlushBatch()
         }
     }
 
-    // Upload indices
+    // Upload indices via HardwareIndexBuffer
     if (!mIndices.empty())
     {
         size_t indexBufferSize = mIndices.size() * sizeof(unsigned short);
-        m_ibo.Upload(mIndices.data(), indexBufferSize, 0);
+        mIBO->lock();
+        memcpy(mIBO->getDataPtr(), mIndices.data(), indexBufferSize);
+        mIBO->unlock();
     }
 
     // Draw all draw calls
@@ -770,69 +784,70 @@ void BatchRenderer::ApplyDrawCalls()
 
 void BatchRenderer::SetupShaders()
 {
-    // Compile simple 2D batch vertex shader
-    if (!m_shader.LoadFromString(gl::PipelineStage::VERTEX, VERTEX_SHADER_SOURCE))
+    GpuProgramManager& mgr = GpuProgramManager::getSingleton();
+
+    GpuProgram* vs = mgr.createProgram("batch_vs", VERTEX_SHADER_SOURCE, GpuProgram::VERTEX_PROGRAM);
+    GpuProgram* fs = mgr.createProgram("batch_fs", FRAGMENT_SHADER_SOURCE, GpuProgram::FRAGMENT_PROGRAM);
+
+    if (!vs || !fs)
     {
-        printf("Failed to compile vertex shader: %s\n", m_shader.GetLog());
+        printf("Failed to create batch shader programs\n");
         return;
     }
 
-    // Compile fragment shader
-    if (!m_shader.LoadFromString(gl::PipelineStage::FRAGMENT, FRAGMENT_SHADER_SOURCE))
+    mProgram = mgr.linkProgram(vs, fs);
+    if (!mProgram)
     {
-        printf("Failed to compile fragment shader: %s\n", m_shader.GetLog());
+        printf("Failed to link batch shader\n");
         return;
     }
 
-    if (!m_shader.Link())
-    {
-        printf("Failed to link shader: %s\n", m_shader.GetLog());
-        return;
-    }
-
-    mMvpLoc = m_shader.GetLocation("u_mvp");
-    mTexLoc = m_shader.GetLocation("u_texture");
-    m_shader.SetInt(mTexLoc, 0);
+    mMvpLoc = mProgram->getUniformLocation("u_mvp");
+    mTexLoc = mProgram->getUniformLocation("u_texture");
+    mProgram->bind();
+    glUniform1i(mTexLoc, 0);
+    mStateCache->useGLProgram(0);
 }
 
 void BatchRenderer::SetupBuffers()
 {
-    // Allocate VBO
+    // Create VBO (stream draw = dynamic, re-upload each frame)
     size_t vertexBufferSize = mConfig.maxVertices * sizeof(Vertex);
-    m_vbo.Allocate(gl::BufferType::ARRAY, nullptr, vertexBufferSize, gl::UsageType::STREAM_DRAW);
+    mVBO = new HardwareVertexBuffer(sizeof(Vertex), mConfig.maxVertices, HBU_STREAM);
 
-    // Allocate IBO
+    // Create IBO
     size_t indexBufferSize = mConfig.maxVertices * 3 * sizeof(unsigned short);
-    m_ibo.Allocate(gl::BufferType::ELEMENT_ARRAY, nullptr, indexBufferSize, gl::UsageType::STREAM_DRAW);
+    mIBO = new HardwareIndexBuffer(HardwareIndexBuffer::IT_16BIT,
+                                    mConfig.maxVertices * 3, HBU_STREAM);
 
-    // Setup VAO layout — 3 attributes
+    // Create VAO and set up vertex attributes
+    glGenVertexArrays(1, &mVAO);
+    glBindVertexArray(mVAO);
+    mVBO->bind();
+
+    GLsizei stride = sizeof(Vertex);
     // location 0: a_position (vec3)
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
+    glEnableVertexAttribArray(0);
     // location 1: a_texcoord (vec2)
-    // location 2: a_color    (vec4, ubyte normalized)
-    gl::VertexAttrib attribs[3];
-    attribs[0].type = gl::VertexAttribType::FLOAT;
-    attribs[0].components = 3;
-    attribs[0].divisor = 0;
-    attribs[0].normalized = false;
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, (void*)offsetof(Vertex, u));
+    glEnableVertexAttribArray(1);
+    // location 2: a_color (vec4, ubyte normalized)
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (void*)offsetof(Vertex, r));
+    glEnableVertexAttribArray(2);
 
-    attribs[1].type = gl::VertexAttribType::FLOAT;
-    attribs[1].components = 2;
-    attribs[1].divisor = 0;
-    attribs[1].normalized = false;
-
-    attribs[2].type = gl::VertexAttribType::UBYTE;
-    attribs[2].components = 4;
-    attribs[2].divisor = 0;
-    attribs[2].normalized = true;
-
-    m_vao.AddVertexBuffer(m_vbo, attribs, 3, sizeof(Vertex));
-    m_vao.SetIndexBuffer(m_ibo, gl::VertexAttribType::USHORT);
+    mIBO->bind();
+    mStateCache->bindGLVertexArray(0);
 }
 
 void BatchRenderer::SetupTexture()
 {
     unsigned char whitePixel[4] = {255, 255, 255, 255};
-    m_whiteTexture.Load2D(whitePixel, 1, 1, gl::TextureFormat::RGBA8);
+    glGenTextures(1, &mWhiteTexture);
+    mStateCache->bindGLTexture(GL_TEXTURE_2D, 0, mWhiteTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, whitePixel);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
 
 void BatchRenderer::SetupFontTexture()

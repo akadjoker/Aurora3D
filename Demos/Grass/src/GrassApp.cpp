@@ -333,9 +333,8 @@ void GrassApp::run()
             mRenderSystem->renderSubMesh(grassSM, mGrassMaterial);
         }
 
-        mWindow->swapBuffers();
-
-        // FPS overlay using 2D batch
+        
+//        FPS overlay using 2D batch
         {
             static float fpsAccum = 0.0f;
             static int fpsFrames = 0;
@@ -357,6 +356,7 @@ void GrassApp::run()
             mBatch->drawText(10.0f, 10.0f, 16.0f, fpsText);
             mBatch->EndFrame();
         }
+        mWindow->swapBuffers();
     }
 }
 
