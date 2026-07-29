@@ -724,12 +724,18 @@ void BatchRenderer::FlushBatch()
 
 void BatchRenderer::ApplyDrawCalls()
 {
+    // Ensure 2D-friendly state before drawing
+    mStateCache->setDepthTest(false);
+    mStateCache->setCullFace(false);
+    mStateCache->setBlend(true);
+    mStateCache->setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
     // Bind shader and set uniforms
     mStateCache->useGLProgram(mProgram->getProgramHandle());
     mProgram->setUniformMat4(mMvpLoc, mProjection.x);
 
     // Bind VAO
-    mStateCache->bindGLVertexArray(mVAO);
+    glBindVertexArray(mVAO);
 
     size_t vertexOffset = 0;
 
@@ -778,7 +784,6 @@ void BatchRenderer::ApplyDrawCalls()
         vertexOffset += call.vertexCount;
     }
 
-    mStateCache->bindGLVertexArray(0);
     mStateCache->useGLProgram(0);
 }
 
@@ -822,7 +827,7 @@ void BatchRenderer::SetupBuffers()
 
     // Create VAO and set up vertex attributes
     glGenVertexArrays(1, &mVAO);
-    glBindVertexArray(mVAO);
+    mStateCache->bindGLVertexArray(mVAO);
     mVBO->bind();
 
     GLsizei stride = sizeof(Vertex);
