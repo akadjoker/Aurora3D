@@ -3,6 +3,7 @@
 using u32 = unsigned int;
 using u16 = unsigned short;
 using u8 = unsigned char;
+using f32 = float;
 #ifndef DEBUG_BREAK_IF
 #define DEBUG_BREAK_IF(cond) ((void)0)
 #endif

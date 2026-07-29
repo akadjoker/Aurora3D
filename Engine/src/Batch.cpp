@@ -1,16 +1,28 @@
-#include "Bathc.h"
- 
+#include "Aurora/Batch.h"
+#include "Aurora/GLStateCacheManager.h"
+#include "font_data.h"
+
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
 
-namespace batch2d
+namespace Aurora
 {
+
+// Font atlas constants
+static const int FONT_COLS = 16;
+static const int FONT_ATLAS_W = 128;  // 16 cols * 8px
+static const int FONT_ATLAS_H = 48;   // 6 rows * 8px
 
 static const float PI = 3.14159265359f;
 static const float DEG2RAD = PI / 180.0f;
 
-// Shader source (GLSL 330)
+// ---------------------------------------------------------------------------
+// Shader sources — desktop uses GLSL #version 330 core,
+// mobile/web use GLSL ES #version 300 es.
+// ---------------------------------------------------------------------------
+#if defined(AURORA_GL_DESKTOP) || defined(AURORA_GL_APPLE)
+
 static const char* VERTEX_SHADER_SOURCE = R"(
 #version 330 core
 layout(location = 0) in vec3 a_position;
@@ -46,6 +58,48 @@ void main()
     FragColor = texColor * v_color;
 }
 )";
+
+#else // AURORA_GL_WEB || AURORA_GL_ANDROID
+
+static const char* VERTEX_SHADER_SOURCE = R"(
+#version 300 es
+layout(location = 0) in vec3 a_position;
+layout(location = 1) in vec2 a_texcoord;
+layout(location = 2) in vec4 a_color;
+
+uniform mat4 u_mvp;
+
+out vec2 v_texcoord;
+out vec4 v_color;
+
+void main()
+{
+    gl_Position = u_mvp * vec4(a_position, 1.0);
+    v_texcoord = a_texcoord;
+    v_color = a_color;
+}
+)";
+
+static const char* FRAGMENT_SHADER_SOURCE = R"(
+#version 300 es
+precision mediump float;
+
+in vec2 v_texcoord;
+in vec4 v_color;
+
+uniform sampler2D u_texture;
+uniform vec4 u_tint;
+
+out vec4 FragColor;
+
+void main()
+{
+    vec4 texColor = texture(u_texture, v_texcoord);
+    FragColor = texColor * v_color;
+}
+)";
+
+#endif
  
  
 // ---------------------------------------------------------------------------
@@ -53,30 +107,22 @@ void main()
 // ---------------------------------------------------------------------------
 
 BatchRenderer::BatchRenderer()
-    : m_currentColor(0xFFFFFFFF)
-    , m_currentTextureId(0)
-    , m_currentMode(MODE_TRIANGLES)
-    , m_inBeginEnd(false)
-    , m_currentBlendMode(BLEND_ALPHA)
-    , m_stackTop(0)
-    , m_windowWidth(800)
-    , m_windowHeight(600)
-    , m_mvpLoc(-1)
-    , m_textureLoc(-1)
-    , m_worldPosLoc(-1)
-    , m_ambientColorLoc(-1)
-    , m_ambientIntensityLoc(-1)
-    , m_lightCountLoc(-1)
-    , m_lightingEnabledLoc(-1)
-    , m_lightSystem(nullptr)
-    , m_lightingEnabled(false)
+    : mCurrentColor(0xFFFFFFFF)
+    , mCurrentTextureId(0)
+    , mCurrentMode(MODE_TRIANGLES)
+    , mInBeginEnd(false)
+    , mCurrentBlendMode(BLEND_ALPHA)
+    , mWindowWidth(800)
+    , mWindowHeight(600)
+    , mMvpLoc(-1)
+    , mTexLoc(-1)
+    , mFontTexture(0)
+    , mStateCache(nullptr)
 {
-    memset(&m_stats, 0, sizeof(m_stats));
-    memset(m_currentTexcoord, 0, sizeof(m_currentTexcoord));
-    memset(m_projection, 0, sizeof(m_projection));
-    memset(m_lightUboData, 0, sizeof(m_lightUboData));
-    m_currentMatrix.resize(16);
-    MatrixIdentity(m_currentMatrix.data());
+    memset(&mStats, 0, sizeof(mStats));
+    memset(mCurrentTexcoord, 0, sizeof(mCurrentTexcoord));
+    mProjection = Mat4();
+    mCurrentMatrix = Mat4();
 }
 
 BatchRenderer::~BatchRenderer()
@@ -90,32 +136,28 @@ BatchRenderer::~BatchRenderer()
 
 bool BatchRenderer::Init(const Config& config)
 {
-    m_config = config;
+    mConfig = config;
 
     // Reserve capacity for vertex data
-    m_vertices.reserve(m_config.maxVertices);
-    m_indices.reserve(m_config.maxVertices * 2); // Rough estimate
-    m_drawCalls.reserve(m_config.maxDrawCalls);
+    mVertices.reserve(mConfig.maxVertices);
+    mIndices.reserve(mConfig.maxVertices * 2); // Rough estimate
+    mDrawCalls.reserve(mConfig.maxDrawCalls);
 
     // Reserve matrix stack
-    m_matrixStack.reserve(m_config.stackDepth);
+    mMatrixStack.reserve(mConfig.stackDepth);
 
     // Setup OpenGL objects
     SetupShaders();
     SetupBuffers();
     SetupTexture();
+    SetupFontTexture();
 
-    // Setup default state
-    gl::Renderer::SetBlend(true);
-    gl::Renderer::SetBlendFactors(gl::BlendFactor::SRC_ALPHA, gl::BlendFactor::ONE_MINUS_SRC_ALPHA);
-    gl::Renderer::SetDepthTest(false);
-    gl::Renderer::SetCull(gl::CullMode::NONE);
-
-    // Ensure culling and depth are disabled at GL level too
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_DEPTH_TEST);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Init state cache
+    mStateCache = &GLStateCacheManager::getSingleton();
+    mStateCache->setBlend(true);
+    mStateCache->setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    mStateCache->setDepthTest(false);
+    mStateCache->setCullFace(false);
 
     // Setup projection
     UpdateProjection();
@@ -123,24 +165,25 @@ bool BatchRenderer::Init(const Config& config)
     ResetStats();
 
     printf("BatchRenderer initialized: maxVertices=%zu, maxDrawCalls=%zu\n",
-           m_config.maxVertices, m_config.maxDrawCalls);
+           mConfig.maxVertices, mConfig.maxDrawCalls);
 
     return true;
 }
 
 void BatchRenderer::Shutdown()
 {
-    m_shader.Release();
-    m_vbo.Release();
-    m_ibo.Release();
-    m_lightUbo.Release();
-    m_vao.Release();
-    m_whiteTexture.Release();
+    if (mVAO) { glDeleteVertexArrays(1, &mVAO); mVAO = 0; }
+    if (mWhiteTexture) { glDeleteTextures(1, &mWhiteTexture); mWhiteTexture = 0; }
+    if (mFontTexture)
+    {
+        glDeleteTextures(1, &mFontTexture);
+        mFontTexture = 0;
+    }
 
-    m_vertices.clear();
-    m_indices.clear();
-    m_drawCalls.clear();
-    m_matrixStack.clear();
+    mVertices.clear();
+    mIndices.clear();
+    mDrawCalls.clear();
+    mMatrixStack.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -152,17 +195,17 @@ bool BatchRenderer::Resize(int width, int height)
     if (width <= 0 || height <= 0)
         return false;
 
-    m_windowWidth = width;
-    m_windowHeight = height;
+    mWindowWidth = width;
+    mWindowHeight = height;
     UpdateProjection();
-    gl::Renderer::Viewport(0, 0, width, height);
+ 
     return true;
 }
 
 void BatchRenderer::GetWindowSize(int& width, int& height) const
 {
-    width = m_windowWidth;
-    height = m_windowHeight;
+    width = mWindowWidth;
+    height = mWindowHeight;
 }
 
 // ---------------------------------------------------------------------------
@@ -171,45 +214,45 @@ void BatchRenderer::GetWindowSize(int& width, int& height) const
 
 void BatchRenderer::PushMatrix()
 {
-    if (m_stackTop < (int)m_config.stackDepth)
+    if (mMatrixStack.size() < mConfig.stackDepth)
     {
-        m_matrixStack.push_back(m_currentMatrix);
-        m_stackTop++;
+        mMatrixStack.push_back(mCurrentMatrix);
     }
 }
 
 void BatchRenderer::PopMatrix()
 {
-    if (m_stackTop > 0)
+    if (!mMatrixStack.empty())
     {
-        m_currentMatrix = m_matrixStack.back();
-        m_matrixStack.pop_back();
-        m_stackTop--;
+        mCurrentMatrix = mMatrixStack.back();
+        mMatrixStack.pop_back();
     }
     else
     {
-        MatrixIdentity(m_currentMatrix.data());
+        mCurrentMatrix = Mat4();
     }
 }
 
 void BatchRenderer::LoadIdentity()
 {
-    MatrixIdentity(m_currentMatrix.data());
+    mCurrentMatrix = Mat4();
 }
 
 void BatchRenderer::Translate(float x, float y, float z)
 {
-    MatrixTranslate(m_currentMatrix.data(), x, y, z);
+    mCurrentMatrix = Mat4::Translate(x, y, z) * mCurrentMatrix;
 }
 
 void BatchRenderer::Rotate(float angleDeg, float axisX, float axisY, float axisZ)
 {
-    MatrixRotate(m_currentMatrix.data(), angleDeg, axisX, axisY, axisZ);
+    Vec3 axis(axisX, axisY, axisZ);
+    float angleRad = angleDeg * (Pi / 180.0f);
+    mCurrentMatrix = Mat4::Rotate(axis, angleRad) * mCurrentMatrix;
 }
 
 void BatchRenderer::Scale(float x, float y, float z)
 {
-    MatrixScale(m_currentMatrix.data(), x, y, z);
+    mCurrentMatrix = Mat4::Scale(x, y, z) * mCurrentMatrix;
 }
 
 // ---------------------------------------------------------------------------
@@ -218,12 +261,12 @@ void BatchRenderer::Scale(float x, float y, float z)
 
 void BatchRenderer::SetColor(unsigned char r, unsigned char g, unsigned char b, unsigned char a)
 {
-    m_currentColor = PackColor(r, g, b, a);
+    mCurrentColor = PackColor(r, g, b, a);
 }
 
 void BatchRenderer::SetColor(float r, float g, float b, float a)
 {
-    m_currentColor = PackColor(
+    mCurrentColor = PackColor(
         static_cast<unsigned char>(r * 255.0f + 0.5f),
         static_cast<unsigned char>(g * 255.0f + 0.5f),
         static_cast<unsigned char>(b * 255.0f + 0.5f),
@@ -233,38 +276,38 @@ void BatchRenderer::SetColor(float r, float g, float b, float a)
 
 void BatchRenderer::SetTextureId(unsigned int textureId)
 {
-    if (m_currentTextureId != textureId)
+    if (mCurrentTextureId != textureId)
     {
-        m_currentTextureId = textureId;
-        if (m_config.enableProfiling)
+        mCurrentTextureId = textureId;
+        if (mConfig.enableProfiling)
         {
-            m_stats.textureSwitches++;
+            mStats.textureSwitches++;
         }
     }
 }
 
 void BatchRenderer::SetBlendMode(BlendMode mode)
 {
-    if (m_currentBlendMode != mode)
+    if (mCurrentBlendMode != mode)
     {
-        m_currentBlendMode = mode;
+        mCurrentBlendMode = mode;
 
         switch (mode)
         {
             case BLEND_ALPHA:
-                gl::Renderer::SetBlendFactors(gl::BlendFactor::SRC_ALPHA, gl::BlendFactor::ONE_MINUS_SRC_ALPHA);
+                mStateCache->setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                 break;
             case BLEND_ADDITIVE:
-                gl::Renderer::SetBlendFactors(gl::BlendFactor::SRC_ALPHA, gl::BlendFactor::ONE);
+                mStateCache->setBlendFunc(GL_SRC_ALPHA, GL_ONE);
                 break;
             case BLEND_MULTIPLIED:
-                gl::Renderer::SetBlendFactors(gl::BlendFactor::DST_COLOR, gl::BlendFactor::ZERO);
+                mStateCache->setBlendFunc(GL_DST_COLOR, GL_ZERO);
                 break;
             case BLEND_ADD_COLORS:
-                gl::Renderer::SetBlendFactors(gl::BlendFactor::SRC_COLOR, gl::BlendFactor::DST_COLOR);
+                mStateCache->setBlendFunc(GL_SRC_COLOR, GL_DST_COLOR);
                 break;
             case BLEND_SUBTRACT_COLORS:
-                gl::Renderer::SetBlendFactors(gl::BlendFactor::SRC_COLOR, gl::BlendFactor::ONE_MINUS_DST_COLOR);
+                mStateCache->setBlendFunc(GL_SRC_COLOR, GL_ONE_MINUS_DST_COLOR);
                 break;
             default:
                 break;
@@ -274,8 +317,8 @@ void BatchRenderer::SetBlendMode(BlendMode mode)
 
 void BatchRenderer::SetTexcoord(float u, float v)
 {
-    m_currentTexcoord[0] = u;
-    m_currentTexcoord[1] = v;
+    mCurrentTexcoord[0] = u;
+    mCurrentTexcoord[1] = v;
 }
 
 // ---------------------------------------------------------------------------
@@ -289,28 +332,23 @@ void BatchRenderer::Vertex2(float x, float y)
 
 void BatchRenderer::Vertex3(float x, float y, float z)
 {
-    if (!m_inBeginEnd)
+    if (!mInBeginEnd)
         return;
 
-    // Apply current transform (produces world-space coordinates in VBO)
+    // Apply current transform
     ApplyTransform(x, y, z);
-
-    // World position = post-transform coordinates (same space as lights)
-    float wx = x, wy = y;
 
     // Add vertex
     Vertex v;
     v.x = x; v.y = y; v.z = z;
-    v.u = m_currentTexcoord[0];
-    v.v = m_currentTexcoord[1];
-    UnpackColor(m_currentColor, v.r, v.g, v.b, v.a);
-    v.wx = wx;
-    v.wy = wy;
+    v.u = mCurrentTexcoord[0];
+    v.v = mCurrentTexcoord[1];
+    UnpackColor(mCurrentColor, v.r, v.g, v.b, v.a);
 
-    m_vertices.push_back(v);
+    mVertices.push_back(v);
 
     // Check capacity and flush if needed
-    if (m_vertices.size() >= m_config.maxVertices)
+    if (mVertices.size() >= mConfig.maxVertices)
     {
         FlushBatch();
     }
@@ -322,40 +360,40 @@ void BatchRenderer::Vertex3(float x, float y, float z)
 
 void BatchRenderer::Begin(int mode)
 {
-    if (m_inBeginEnd)
+    if (mInBeginEnd)
     {
         printf("Warning: BatchRenderer::Begin() called without End()\n");
         End();
     }
 
-    m_inBeginEnd = true;
-    m_currentMode = mode;
+    mInBeginEnd = true;
+    mCurrentMode = mode;
 
     // Start new draw call
-    if (m_drawCalls.empty() ||
-        m_drawCalls.back().mode != mode ||
-        m_drawCalls.back().textureId != m_currentTextureId)
+    if (mDrawCalls.empty() ||
+        mDrawCalls.back().mode != mode ||
+        mDrawCalls.back().textureId != mCurrentTextureId)
     {
         DrawCall call;
         call.mode = mode;
         call.vertexCount = 0;
         call.vertexAlignment = 0;
-        call.textureId = m_currentTextureId;
-        m_drawCalls.push_back(call);
+        call.textureId = mCurrentTextureId;
+        mDrawCalls.push_back(call);
     }
 }
 
 void BatchRenderer::End()
 {
-    if (!m_inBeginEnd)
+    if (!mInBeginEnd)
         return;
 
-    m_inBeginEnd = false;
+    mInBeginEnd = false;
 
     // Update current draw call vertex count
-    if (!m_drawCalls.empty())
+    if (!mDrawCalls.empty())
     {
-        m_drawCalls.back().vertexCount = m_vertices.size() - m_drawCalls.back().vertexAlignment;
+        mDrawCalls.back().vertexCount = mVertices.size() - mDrawCalls.back().vertexAlignment;
     }
 }
 
@@ -506,9 +544,9 @@ void BatchRenderer::DrawRenderBatch()
 
 void BatchRenderer::BeginFrame()
 {
-    if (m_config.enableProfiling)
+    if (mConfig.enableProfiling)
     {
-        m_frameStartTime = clock();
+        mFrameStartTime = clock();
     }
 }
 
@@ -517,24 +555,24 @@ void BatchRenderer::EndFrame()
     clock_t start = clock();
 
     // Flush any pending data
-    if (m_inBeginEnd)
+    if (mInBeginEnd)
     {
         End();
     }
 
-    if (!m_vertices.empty())
+    if (!mVertices.empty())
     {
         FlushBatch();
     }
 
     clock_t end = clock();
 
-    if (m_config.enableProfiling)
+    if (mConfig.enableProfiling)
     {
-        m_stats.renderTime = (double)(end - start) / CLOCKS_PER_SEC * 1000.0;
-        m_stats.totalTime = (double)(end - m_frameStartTime) / CLOCKS_PER_SEC * 1000.0;
-        m_stats.frameCount++;
-        m_stats.batchTime = m_stats.totalTime - m_stats.renderTime;
+        mStats.renderTime = (double)(end - start) / CLOCKS_PER_SEC * 1000.0;
+        mStats.totalTime = (double)(end - mFrameStartTime) / CLOCKS_PER_SEC * 1000.0;
+        mStats.frameCount++;
+        mStats.batchTime = mStats.totalTime - mStats.renderTime;
     }
 }
 
@@ -544,12 +582,12 @@ void BatchRenderer::EndFrame()
 
 void BatchRenderer::ResetStats()
 {
-    memset(&m_stats, 0, sizeof(m_stats));
+    memset(&mStats, 0, sizeof(mStats));
 }
 
 void BatchRenderer::PrintStats() const
 {
-    const Stats& s = m_stats;
+    const Stats& s = mStats;
 
     printf("=== BatchRenderer Stats ===\n");
     printf("  Draw Calls:        %zu\n", s.drawCalls);
@@ -569,26 +607,9 @@ void BatchRenderer::PrintStats() const
 // Projection matrix
 // ---------------------------------------------------------------------------
 
-void BatchRenderer::SetProjection(const float* matrix4x4)
+void BatchRenderer::SetProjection(const Mat4& matrix)
 {
-    if (matrix4x4)
-    {
-        memcpy(m_projection, matrix4x4, sizeof(m_projection));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Lighting system
-// ---------------------------------------------------------------------------
-
-void BatchRenderer::SetLightSystem(LightSystem* lights)
-{
-    m_lightSystem = lights;
-}
-
-void BatchRenderer::EnableLighting(bool enable)
-{
-    m_lightingEnabled = enable;
+    mProjection = matrix;
 }
 
 // ---------------------------------------------------------------------------
@@ -618,40 +639,40 @@ void BatchRenderer::UnpackColor(unsigned int packed, unsigned char& r, unsigned 
 
 void BatchRenderer::UpdateProjection()
 {
-    MatrixOrtho(m_projection, 0.0f, (float)m_windowWidth,
-                (float)m_windowHeight, 0.0f, -1.0f, 1.0f);
+    mProjection = Mat4::Ortho(0.0f, (float)mWindowWidth,
+                (float)mWindowHeight, 0.0f, -1.0f, 1.0f);
 }
 
 void BatchRenderer::FlushBatch()
 {
-    if (m_vertices.empty() || m_drawCalls.empty())
+    if (mVertices.empty() || mDrawCalls.empty())
         return;
 
     clock_t start = clock();
 
     // Upload vertex data (orphaning technique for better performance)
-    size_t vertexBufferSize = m_vertices.size() * sizeof(Vertex);
-    m_vbo.Upload(m_vertices.data(), vertexBufferSize, 0);
+    size_t vertexBufferSize = mVertices.size() * sizeof(Vertex);
+    m_vbo.Upload(mVertices.data(), vertexBufferSize, 0);
 
     // Generate indices for quads
-    m_indices.clear();
+    mIndices.clear();
     size_t vertexOffset = 0;
 
-    for (size_t i = 0; i < m_drawCalls.size(); ++i)
+    for (size_t i = 0; i < mDrawCalls.size(); ++i)
     {
-        const DrawCall& call = m_drawCalls[i];
+        const DrawCall& call = mDrawCalls[i];
 
         if (call.mode == MODE_QUADS)
         {
             size_t quadCount = call.vertexCount / 4;
             for (size_t q = 0; q < quadCount; ++q)
             {
-                m_indices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 0));
-                m_indices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 1));
-                m_indices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 2));
-                m_indices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 0));
-                m_indices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 2));
-                m_indices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 3));
+                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 0));
+                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 1));
+                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 2));
+                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 0));
+                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 2));
+                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 3));
             }
             vertexOffset += call.vertexCount;
         }
@@ -662,10 +683,10 @@ void BatchRenderer::FlushBatch()
     }
 
     // Upload indices
-    if (!m_indices.empty())
+    if (!mIndices.empty())
     {
-        size_t indexBufferSize = m_indices.size() * sizeof(unsigned short);
-        m_ibo.Upload(m_indices.data(), indexBufferSize, 0);
+        size_t indexBufferSize = mIndices.size() * sizeof(unsigned short);
+        m_ibo.Upload(mIndices.data(), indexBufferSize, 0);
     }
 
     // Draw all draw calls
@@ -673,120 +694,91 @@ void BatchRenderer::FlushBatch()
 
     clock_t end = clock();
 
-    if (m_config.enableProfiling)
+    if (mConfig.enableProfiling)
     {
-        m_stats.drawCalls += m_drawCalls.size();
-        m_stats.verticesDrawn += m_vertices.size();
-        m_stats.indicesDrawn += m_indices.size();
-        m_stats.batchesFlushed++;
+        mStats.drawCalls += mDrawCalls.size();
+        mStats.verticesDrawn += mVertices.size();
+        mStats.indicesDrawn += mIndices.size();
+        mStats.batchesFlushed++;
     }
 
     // Clear for next frame
-    m_vertices.clear();
-    m_indices.clear();
-    m_drawCalls.clear();
+    mVertices.clear();
+    mIndices.clear();
+    mDrawCalls.clear();
 }
 
 void BatchRenderer::ApplyDrawCalls()
 {
     // Bind shader and set uniforms
-    m_shader.Bind();
-    m_shader.SetMat4(m_mvpLoc, m_projection);
-
-    // Upload lighting data
-    if (m_lightSystem && m_lightingEnabled)
-    {
-        int lightCount = 0;
-        m_lightSystem->PackUBO(m_lightUboData, lightCount);
-
-        // Upload UBO
-        m_lightUbo.Upload(m_lightUboData, LightSystem::MAX_LIGHTS * 4 * 4 * sizeof(float), 0);
-
-        // Set uniforms
-        float ar, ag, ab, ai;
-        m_lightSystem->GetAmbient(ar, ag, ab, ai);
-        m_shader.SetVec4(m_ambientColorLoc, ar, ag, ab, 1.0f);
-        m_shader.SetFloat(m_ambientIntensityLoc, ai);
-        m_shader.SetInt(m_lightCountLoc, lightCount);
-        m_shader.SetInt(m_lightingEnabledLoc, 1);
-    }
-    else
-    {
-        m_shader.SetInt(m_lightingEnabledLoc, 0);
-    }
+    mStateCache->useGLProgram(mProgram->getProgramHandle());
+    mProgram->setUniformMat4(mMvpLoc, mProjection.x);
 
     // Bind VAO
-    m_vao.Bind();
+    mStateCache->bindGLVertexArray(mVAO);
 
     size_t vertexOffset = 0;
 
-    for (size_t i = 0; i < m_drawCalls.size(); ++i)
+    for (size_t i = 0; i < mDrawCalls.size(); ++i)
     {
-        const DrawCall& call = m_drawCalls[i];
+        const DrawCall& call = mDrawCalls[i];
 
-        // Bind texture - use direct GL call for now
-        // TODO: Use coregl Texture wrapper properly
-        if (call.textureId != 0)
-        {
-            glBindTexture(GL_TEXTURE_2D, call.textureId);
-        }
-        else
-        {
-            glBindTexture(GL_TEXTURE_2D, m_whiteTexture.GetHandle());
-        }
+        // Bind texture via state cache
+        GLuint tex = (call.textureId != 0) ? call.textureId : mWhiteTexture;
+        mStateCache->bindGLTexture(GL_TEXTURE_2D, 0, tex);
 
         // Set blend mode
         // (Already set by SetBlendMode, but we could optimize here)
 
         // Draw
-        gl::RenderPrimitive prim = gl::RenderPrimitive::TRIANGLES;
+        GLenum prim = GL_TRIANGLES;
         int indexOffset = 0;
 
         if (call.mode == MODE_LINES)
         {
-            prim = gl::RenderPrimitive::LINES;
-            gl::Renderer::Draw(prim, call.vertexCount, vertexOffset);
+            prim = GL_LINES;
+            glDrawArrays(prim, (GLint)vertexOffset, (GLsizei)call.vertexCount);
         }
         else if (call.mode == MODE_TRIANGLES)
         {
-            prim = gl::RenderPrimitive::TRIANGLES;
-            gl::Renderer::Draw(prim, call.vertexCount, vertexOffset);
+            prim = GL_TRIANGLES;
+            glDrawArrays(prim, (GLint)vertexOffset, (GLsizei)call.vertexCount);
         }
         else if (call.mode == MODE_QUADS)
         {
-            prim = gl::RenderPrimitive::TRIANGLES;
+            prim = GL_TRIANGLES;
 
             // Find index offset for this draw call
             for (size_t j = 0; j < i; ++j)
             {
-                if (m_drawCalls[j].mode == MODE_QUADS)
+                if (mDrawCalls[j].mode == MODE_QUADS)
                 {
-                    indexOffset += (m_drawCalls[j].vertexCount / 4) * 6;
+                    indexOffset += (mDrawCalls[j].vertexCount / 4) * 6;
                 }
             }
 
             size_t indexCount = (call.vertexCount / 4) * 6;
-            gl::Renderer::DrawIndexed(prim, indexCount, indexOffset);
+            glDrawElements(prim, (GLsizei)indexCount, GL_UNSIGNED_SHORT, (void*)(size_t)(indexOffset * sizeof(unsigned short)));
         }
 
         vertexOffset += call.vertexCount;
     }
 
-    m_vao.Unbind();
-    m_shader.Unbind();
+    mStateCache->bindGLVertexArray(0);
+    mStateCache->useGLProgram(0);
 }
 
 void BatchRenderer::SetupShaders()
 {
-    // Compile lighting vertex shader (has a_worldPos at location 3)
-    if (!m_shader.LoadFromString(gl::PipelineStage::VERTEX, LIGHT_VERTEX_SHADER_SOURCE))
+    // Compile simple 2D batch vertex shader
+    if (!m_shader.LoadFromString(gl::PipelineStage::VERTEX, VERTEX_SHADER_SOURCE))
     {
         printf("Failed to compile vertex shader: %s\n", m_shader.GetLog());
         return;
     }
 
-    // Compile lighting fragment shader
-    if (!m_shader.LoadFromString(gl::PipelineStage::FRAGMENT, LIGHT_FRAGMENT_SHADER_SOURCE))
+    // Compile fragment shader
+    if (!m_shader.LoadFromString(gl::PipelineStage::FRAGMENT, FRAGMENT_SHADER_SOURCE))
     {
         printf("Failed to compile fragment shader: %s\n", m_shader.GetLog());
         return;
@@ -798,36 +790,26 @@ void BatchRenderer::SetupShaders()
         return;
     }
 
-    m_mvpLoc = m_shader.GetLocation("u_mvp");
-    m_textureLoc = m_shader.GetLocation("u_texture");
-    m_shader.SetInt(m_textureLoc, 0);
-
-    // Lighting uniform locations
-    m_ambientColorLoc = m_shader.GetLocation("u_ambientColor");
-    m_ambientIntensityLoc = m_shader.GetLocation("u_ambientIntensity");
-    m_lightCountLoc = m_shader.GetLocation("u_lightCount");
-    m_lightingEnabledLoc = m_shader.GetLocation("u_lightingEnabled");
-
-    // Bind UBO to binding point 0
-    m_shader.BindUniformBlock("LightBlock", 0);
+    mMvpLoc = m_shader.GetLocation("u_mvp");
+    mTexLoc = m_shader.GetLocation("u_texture");
+    m_shader.SetInt(mTexLoc, 0);
 }
 
 void BatchRenderer::SetupBuffers()
 {
     // Allocate VBO
-    size_t vertexBufferSize = m_config.maxVertices * sizeof(Vertex);
+    size_t vertexBufferSize = mConfig.maxVertices * sizeof(Vertex);
     m_vbo.Allocate(gl::BufferType::ARRAY, nullptr, vertexBufferSize, gl::UsageType::STREAM_DRAW);
 
     // Allocate IBO
-    size_t indexBufferSize = m_config.maxVertices * 3 * sizeof(unsigned short);
+    size_t indexBufferSize = mConfig.maxVertices * 3 * sizeof(unsigned short);
     m_ibo.Allocate(gl::BufferType::ELEMENT_ARRAY, nullptr, indexBufferSize, gl::UsageType::STREAM_DRAW);
 
-    // Setup VAO layout — 4 attributes
+    // Setup VAO layout — 3 attributes
     // location 0: a_position (vec3)
     // location 1: a_texcoord (vec2)
     // location 2: a_color    (vec4, ubyte normalized)
-    // location 3: a_worldPos (vec2) — for lighting
-    gl::VertexAttrib attribs[4];
+    gl::VertexAttrib attribs[3];
     attribs[0].type = gl::VertexAttribType::FLOAT;
     attribs[0].components = 3;
     attribs[0].divisor = 0;
@@ -843,19 +825,8 @@ void BatchRenderer::SetupBuffers()
     attribs[2].divisor = 0;
     attribs[2].normalized = true;
 
-    attribs[3].type = gl::VertexAttribType::FLOAT;
-    attribs[3].components = 2;
-    attribs[3].divisor = 0;
-    attribs[3].normalized = false;
-
-    m_vao.AddVertexBuffer(m_vbo, attribs, 4, sizeof(Vertex));
+    m_vao.AddVertexBuffer(m_vbo, attribs, 3, sizeof(Vertex));
     m_vao.SetIndexBuffer(m_ibo, gl::VertexAttribType::USHORT);
-
-    // Setup UBO for lights (128 lights x 4 vec4 = 8192 bytes)
-    m_lightUbo.Allocate(gl::BufferType::UNIFORM, nullptr,
-                        LightSystem::MAX_LIGHTS * 4 * 4 * sizeof(float),
-                        gl::UsageType::DYNAMIC_DRAW);
-    m_lightUbo.BindBase(0);
 }
 
 void BatchRenderer::SetupTexture()
@@ -864,135 +835,130 @@ void BatchRenderer::SetupTexture()
     m_whiteTexture.Load2D(whitePixel, 1, 1, gl::TextureFormat::RGBA8);
 }
 
+void BatchRenderer::SetupFontTexture()
+{
+    // Generate white RGBA font atlas from embedded 8x8 bitmap font
+    u8* atlas = new u8[FONT_ATLAS_W * FONT_ATLAS_H * 4];
+    memset(atlas, 0, FONT_ATLAS_W * FONT_ATLAS_H * 4);
+
+    for (int g = 0; g < 96; ++g)
+    {
+        int cellX = (g % FONT_COLS) * 8;
+        int cellY = (g / FONT_COLS) * 8;
+        for (int row = 0; row < 8; ++row)
+        {
+            u8 bits = kFont8x8[g][row];
+            for (int col = 0; col < 8; ++col)
+            {
+                if (!((bits >> col) & 1)) continue; // LSB = leftmost pixel
+                u8* p = &atlas[((cellY + row) * FONT_ATLAS_W + cellX + col) * 4];
+                p[0] = p[1] = p[2] = p[3] = 255;
+            }
+        }
+    }
+
+    glGenTextures(1, &mFontTexture);
+    glBindTexture(GL_TEXTURE_2D, mFontTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, FONT_ATLAS_W, FONT_ATLAS_H, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, atlas);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    delete[] atlas;
+}
+
 void BatchRenderer::SubmitVertex(float x, float y, float z)
 {
     Vertex v;
     v.x = x; v.y = y; v.z = z;
-    v.u = m_currentTexcoord[0];
-    v.v = m_currentTexcoord[1];
-    UnpackColor(m_currentColor, v.r, v.g, v.b, v.a);
-    v.wx = x;
-    v.wy = y;
-    m_vertices.push_back(v);
+    v.u = mCurrentTexcoord[0];
+    v.v = mCurrentTexcoord[1];
+    UnpackColor(mCurrentColor, v.r, v.g, v.b, v.a);
+    mVertices.push_back(v);
 }
 
 void BatchRenderer::ApplyTransform(float& x, float& y, float& z)
 {
-    float vec[4] = {x, y, z, 1.0f};
-    float result[4];
-
-    for (int i = 0; i < 4; ++i)
-    {
-        result[i] = m_currentMatrix[i] * vec[0] +
-                    m_currentMatrix[i + 4] * vec[1] +
-                    m_currentMatrix[i + 8] * vec[2] +
-                    m_currentMatrix[i + 12] * vec[3];
-    }
-
-    x = result[0];
-    y = result[1];
-    z = result[2];
+    // Transform (x,y,z,1) by mCurrentMatrix
+    float tx = mCurrentMatrix.x[0] * x + mCurrentMatrix.x[4] * y + mCurrentMatrix.x[8]  * z + mCurrentMatrix.x[12];
+    float ty = mCurrentMatrix.x[1] * x + mCurrentMatrix.x[5] * y + mCurrentMatrix.x[9]  * z + mCurrentMatrix.x[13];
+    float tz = mCurrentMatrix.x[2] * x + mCurrentMatrix.x[6] * y + mCurrentMatrix.x[10] * z + mCurrentMatrix.x[14];
+    x = tx; y = ty; z = tz;
 }
 
 // ---------------------------------------------------------------------------
-// Matrix operations (column-major, like OpenGL)
+// Text rendering with embedded 8x8 font
 // ---------------------------------------------------------------------------
 
-void BatchRenderer::MatrixIdentity(float* mat)
+void BatchRenderer::drawText(f32 x, f32 y, f32 size, const char* text)
 {
-    memset(mat, 0, 16 * sizeof(float));
-    mat[0] = mat[5] = mat[10] = mat[15] = 1.0f;
-}
+    if (!text || size <= 0.f) return;
 
-void BatchRenderer::MatrixMultiply(const float* left, const float* right, float* result)
-{
-    for (int c = 0; c < 4; ++c)
+    SetTextureId(mFontTexture);
+    Begin(MODE_TRIANGLES);
+
+    const f32 cw = 8.f / (f32)FONT_ATLAS_W;
+    const f32 ch = 8.f / (f32)FONT_ATLAS_H;
+    f32 penX = x, penY = y;
+
+    for (const char* c = text; *c; ++c)
     {
-        for (int r = 0; r < 4; ++r)
+        if (*c == '\n')
         {
-            result[c * 4 + r] = left[r] * right[c * 4] +
-                                left[4 + r] * right[c * 4 + 1] +
-                                left[8 + r] * right[c * 4 + 2] +
-                                left[12 + r] * right[c * 4 + 3];
+            penX = x;
+            penY += size;
+            continue;
         }
+        u8 code = (u8)*c;
+        if (code < 32 || code > 127) code = '?';
+        if (code != ' ')
+        {
+            int g = code - 32;
+            const f32 u0 = (f32)(g % FONT_COLS) * cw;
+            const f32 v0 = (f32)(g / FONT_COLS) * ch;
+            const f32 u1 = u0 + cw;
+            const f32 v1 = v0 + ch;
+
+            // Tri 1
+            SetTexcoord(u0, v0);
+            Vertex3(penX, penY, 0.f);
+            SetTexcoord(u1, v0);
+            Vertex3(penX + size, penY, 0.f);
+            SetTexcoord(u0, v1);
+            Vertex3(penX, penY + size, 0.f);
+
+            // Tri 2
+            SetTexcoord(u1, v0);
+            Vertex3(penX + size, penY, 0.f);
+            SetTexcoord(u1, v1);
+            Vertex3(penX + size, penY + size, 0.f);
+            SetTexcoord(u0, v1);
+            Vertex3(penX, penY + size, 0.f);
+        }
+        penX += size;
     }
+
+    End();
 }
 
-void BatchRenderer::MatrixTranslate(float* mat, float x, float y, float z)
+f32 BatchRenderer::textWidth(f32 size, const char* text) const
 {
-    mat[12] += x;
-    mat[13] += y;
-    mat[14] += z;
-}
-
-void BatchRenderer::MatrixRotate(float* mat, float angle, float x, float y, float z)
-{
-    float rad = angle * DEG2RAD;
-    float c = cosf(rad);
-    float s = sinf(rad);
-
-    float len = sqrtf(x * x + y * y + z * z);
-    if (len > 0.00001f)
+    if (!text) return 0.f;
+    u32 longest = 0, line = 0;
+    for (const char* c = text; *c; ++c)
     {
-        x /= len;
-        y /= len;
-        z /= len;
+        if (*c == '\n')
+        {
+            if (line > longest) longest = line;
+            line = 0;
+            continue;
+        }
+        ++line;
     }
-
-    float xx = x * x, yy = y * y, zz = z * z;
-    float xy = x * y, xz = x * z, yz = y * z;
-    float xs = x * s, ys = y * s, zs = z * s;
-
-    float rot[16];
-    rot[0] = (1.0f - c) * xx + c;
-    rot[1] = (1.0f - c) * xy + zs;
-    rot[2] = (1.0f - c) * xz - ys;
-    rot[3] = 0.0f;
-    rot[4] = (1.0f - c) * xy - zs;
-    rot[5] = (1.0f - c) * yy + c;
-    rot[6] = (1.0f - c) * yz + xs;
-    rot[7] = 0.0f;
-    rot[8] = (1.0f - c) * xz + ys;
-    rot[9] = (1.0f - c) * yz - xs;
-    rot[10] = (1.0f - c) * zz + c;
-    rot[11] = 0.0f;
-    rot[12] = 0.0f;
-    rot[13] = 0.0f;
-    rot[14] = 0.0f;
-    rot[15] = 1.0f;
-
-    float temp[16];
-    memcpy(temp, mat, 16 * sizeof(float));
-    MatrixMultiply(temp, rot, mat);
+    if (line > longest) longest = line;
+    return (f32)longest * size;
 }
 
-void BatchRenderer::MatrixScale(float* mat, float x, float y, float z)
-{
-    mat[0] *= x;
-    mat[1] *= x;
-    mat[2] *= x;
-    mat[3] *= x;
-    mat[4] *= y;
-    mat[5] *= y;
-    mat[6] *= y;
-    mat[7] *= y;
-    mat[8] *= z;
-    mat[9] *= z;
-    mat[10] *= z;
-    mat[11] *= z;
-}
-
-void BatchRenderer::MatrixOrtho(float* mat, float left, float right, float bottom, float top, float near, float far)
-{
-    memset(mat, 0, 16 * sizeof(float));
-
-    mat[0] = 2.0f / (right - left);
-    mat[5] = 2.0f / (top - bottom);
-    mat[10] = -2.0f / (far - near);
-    mat[12] = -(right + left) / (right - left);
-    mat[13] = -(top + bottom) / (top - bottom);
-    mat[14] = -(far + near) / (far - near);
-    mat[15] = 1.0f;
-}
-
-} // namespace batch2d
+} // namespace Aurora

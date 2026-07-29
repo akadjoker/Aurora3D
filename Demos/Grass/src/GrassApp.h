@@ -7,6 +7,7 @@
 #include "Aurora/RenderSystem.h"
 #include "Aurora/Mesh.h"
 #include "Aurora/Math.h"
+#include "Aurora/Batch.h"
 #include "Aurora/Platform/PlatformWindow.h"
 #include "Camera.h"
 #include "CameraMan.h"
@@ -40,6 +41,7 @@ private:
     Material* mGroundMaterial;
     Camera mCamera;
     CameraMan mCameraMan;
+    BatchRenderer* mBatch;
     std::vector<Mat4> mGrassInstances;
     float mTime;
     float mLightPhase;

@@ -28,9 +28,17 @@ struct GrassVertex
 #pragma pack(pop)
 
 GrassApp::GrassApp()
-    : mWindow(nullptr), mRenderSystem(nullptr), mGrassMesh(nullptr), mGroundMesh(nullptr),
-      mGroundSubMesh(nullptr), mGrassMaterial(nullptr), mGroundMaterial(nullptr),
-      mCameraMan(&mCamera), mTime(0.0f), mLightPhase(0.0f)
+    : mWindow(nullptr)
+    , mRenderSystem(nullptr)
+    , mGrassMesh(nullptr)
+    , mGroundMesh(nullptr)
+    , mGroundSubMesh(nullptr)
+    , mGrassMaterial(nullptr)
+    , mGroundMaterial(nullptr)
+    , mCameraMan(&mCamera)
+    , mBatch(nullptr)
+    , mTime(0.0f)
+    , mLightPhase(0.0f)
 {
 }
 
@@ -42,6 +50,7 @@ GrassApp::~GrassApp()
     GpuProgramManager::getSingleton().removeAll();
     TextureManager::getSingleton().removeAll();
     RenderTextureManager::getSingleton().removeAll();
+    delete mBatch;
     delete mRenderSystem;
     if (mWindow)
     {
@@ -61,6 +70,11 @@ bool GrassApp::setup()
         return false;
 
     mRenderSystem->setClearColor(0.05f, 0.05f, 0.1f, 1.0f);
+
+    // Init 2D batch renderer for debug overlays (FPS, etc.)
+    mBatch = new BatchRenderer();
+    mBatch->Init();
+    mBatch->Resize(mWindow->getWidth(), mWindow->getHeight());
 
     FileSystem::getSingleton().addSearchPath("shaders");
 
@@ -320,6 +334,29 @@ void GrassApp::run()
         }
 
         mWindow->swapBuffers();
+
+        // FPS overlay using 2D batch
+        {
+            static float fpsAccum = 0.0f;
+            static int fpsFrames = 0;
+            static float fpsDisplay = 0.0f;
+            fpsAccum += dt;
+            fpsFrames++;
+            if (fpsAccum >= 0.5f)
+            {
+                fpsDisplay = fpsFrames / fpsAccum;
+                fpsAccum = 0.0f;
+                fpsFrames = 0;
+            }
+
+            char fpsText[64];
+            snprintf(fpsText, sizeof(fpsText), "FPS: %.1f", fpsDisplay);
+
+            mBatch->BeginFrame();
+            mBatch->SetColor((unsigned char)255, (unsigned char)255, (unsigned char)255, (unsigned char)255);
+            mBatch->drawText(10.0f, 10.0f, 16.0f, fpsText);
+            mBatch->EndFrame();
+        }
     }
 }
 

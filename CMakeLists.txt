@@ -37,6 +37,7 @@ set(ENGINE_SOURCES
     ${ENGINE_DIR}/src/RenderSystem.cpp
     ${ENGINE_DIR}/src/FileSystem.cpp
     ${ENGINE_DIR}/src/Log.cpp
+    ${ENGINE_DIR}/src/Batch.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/extern/glad/glad.c
 )
 
