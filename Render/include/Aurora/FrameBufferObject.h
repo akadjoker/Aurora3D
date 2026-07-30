@@ -21,6 +21,12 @@ public:
 
     // Attach a colour surface at GL_COLOR_ATTACHMENT0 + index. Binds the FBO.
     void attachColour(const TextureBuffer& surface, unsigned int index = 0);
+    // Enables simultaneous fragment shader output to GL_COLOR_ATTACHMENT0..
+    // count-1 (glDrawBuffers) - a plain FBO only writes attachment 0 by
+    // default, so any multi-render-target pass (e.g. DeferredPipeline's
+    // G-buffer: albedo + normal in one draw) needs this after attaching all
+    // its colour surfaces.
+    void setDrawBuffers(unsigned int count);
     // Attach a depth texture surface at GL_DEPTH_ATTACHMENT. Binds the FBO.
     void attachDepth(const TextureBuffer& surface);
     // Attach an existing depth renderbuffer at GL_DEPTH_ATTACHMENT. Binds the FBO.

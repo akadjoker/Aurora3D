@@ -28,6 +28,26 @@ void GpuProgram::release()
     }
 }
 
+// Desktop/Apple compile against a desktop GL3.3 core context (glad/gl3.h);
+// Android/Web build against GLES 3.0/WebGL2, which needs "300 es" plus
+// explicit default precision (GLSL ES has no implicit default for floats).
+// Vertex/fragment/geometry sources are otherwise written to be shared
+// as-is across all four - no #ifdef soup per shader file.
+static std::string buildShaderHeader(GpuProgram::Type type)
+{
+#if defined(AURORA_GL_ANDROID) || defined(AURORA_GL_WEB)
+    std::string header = "#version 300 es\n";
+    header += "precision highp float;\n";
+    header += "precision highp int;\n";
+    if (type == GpuProgram::FRAGMENT_PROGRAM)
+        header += "precision highp sampler2D;\n";
+    return header;
+#else
+    (void)type;
+    return "#version 330 core\n";
+#endif
+}
+
 bool GpuProgram::compile()
 {
     GLenum glType = GL_VERTEX_SHADER;
@@ -35,7 +55,17 @@ bool GpuProgram::compile()
     else if (mType == GEOMETRY_PROGRAM) glType = GL_GEOMETRY_SHADER;
 
     mShader = glCreateShader(glType);
-    const char* src = mSource.c_str();
+
+    // GLSL only allows one #version, and it must be the first thing in the
+    // shader. Sources that already ship their own (leading whitespace/blank
+    // lines aside) are left untouched; only sources without one get the
+    // platform header prepended - keeps both authoring styles working.
+    size_t firstNonSpace = mSource.find_first_not_of(" \t\r\n");
+    bool hasOwnVersion = firstNonSpace != std::string::npos &&
+        mSource.compare(firstNonSpace, 8, "#version") == 0;
+
+    std::string full = hasOwnVersion ? mSource : (buildShaderHeader(mType) + mSource);
+    const char* src = full.c_str();
     glShaderSource(mShader, 1, &src, nullptr);
     glCompileShader(mShader);
 
@@ -140,16 +170,22 @@ void GpuProgramParameters::setNamedConstant(const std::string& name, const float
 
 void GpuProgramParameters::setNamedAutoConstant(const std::string& name, AutoConstantType type)
 {
+    setNamedAutoConstant(name, type, 0);
+}
+
+void GpuProgramParameters::setNamedAutoConstant(const std::string& name, AutoConstantType type, size_t index)
+{
     // Replace if the same uniform was already registered as an auto constant.
     for (auto& e : mAutoConstants)
     {
         if (e.name == name)
         {
             e.type = type;
+            e.index = index;
             return;
         }
     }
-    mAutoConstants.push_back({name, type});
+    mAutoConstants.push_back({name, type, index});
 }
 
 // ===========================================================================
@@ -251,6 +287,26 @@ void LinkedProgram::extractUniforms()
         GLenum type = 0;
         glGetActiveUniform(mProgram, i, 256, &length, &size, &type, name);
 
+        std::string uniformName(name);
+
+        // Arrays are only ever reported once, as "name[0]" with size = the
+        // element count. glGetUniformLocation() still resolves "name[i]" for
+        // any i individually - expand here so per-element auto/named
+        // constants (e.g. an SSAO sample kernel) can be bound directly.
+        if (size > 1 && uniformName.size() > 3 &&
+            uniformName.compare(uniformName.size() - 3, 3, "[0]") == 0)
+        {
+            std::string base = uniformName.substr(0, uniformName.size() - 3);
+            for (GLint elem = 0; elem < size; ++elem)
+            {
+                std::string elemName = base + "[" + std::to_string(elem) + "]";
+                GLint loc = glGetUniformLocation(mProgram, elemName.c_str());
+                if (loc >= 0)
+                    mUniforms[elemName] = loc;
+            }
+            continue;
+        }
+
         GLint loc = glGetUniformLocation(mProgram, name);
         if (loc >= 0)
             mUniforms[name] = loc;
@@ -310,6 +366,27 @@ void LinkedProgram::bindAutoConstants(const GpuProgramParameters& params, const 
                 setUniform1f(loc, src.time); break;
             case ACT_TEXTURE_VIEWPROJ_MATRIX:
                 setUniformMat4(loc, src.textureViewProj); break;
+            case ACT_LIGHT_COUNT:
+                setUniform1i(loc, static_cast<int>(src.lightCount)); break;
+            case ACT_LIGHT_POSITION:
+                if (e.index < src.lightCount)
+                    setUniform3f(loc, src.lights[e.index].position.x, src.lights[e.index].position.y, src.lights[e.index].position.z);
+                break;
+            case ACT_LIGHT_DIRECTION:
+                if (e.index < src.lightCount)
+                    setUniform3f(loc, src.lights[e.index].direction.x, src.lights[e.index].direction.y, src.lights[e.index].direction.z);
+                break;
+            case ACT_LIGHT_DIFFUSE_COLOUR:
+                if (e.index < src.lightCount)
+                    setUniform3f(loc, src.lights[e.index].diffuse.x, src.lights[e.index].diffuse.y, src.lights[e.index].diffuse.z);
+                break;
+            case ACT_LIGHT_ATTENUATION:
+                if (e.index < src.lightCount)
+                {
+                    const LightAutoParams& lp = src.lights[e.index];
+                    glUniform4f(loc, lp.range, lp.attenConstant, lp.attenLinear, lp.attenQuadratic);
+                }
+                break;
         }
     }
 }

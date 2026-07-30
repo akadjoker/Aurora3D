@@ -4,6 +4,7 @@
 #include "Aurora/FrameBufferObject.h"
 #include "Aurora/GLStateCacheManager.h"
 #include "Aurora/Log.h"
+#include <vector>
 
 namespace Aurora
 {
@@ -29,6 +30,15 @@ void FrameBufferObject::attachColour(const TextureBuffer& surface, unsigned int 
     surface.bindToFramebuffer(GL_COLOR_ATTACHMENT0 + index);
     mWidth = surface.getWidth();
     mHeight = surface.getHeight();
+}
+
+void FrameBufferObject::setDrawBuffers(unsigned int count)
+{
+    GLStateCacheManager::getSingleton().bindGLFrameBuffer(GL_FRAMEBUFFER, mFBO);
+    std::vector<GLenum> bufs(count);
+    for (unsigned int i = 0; i < count; ++i)
+        bufs[i] = GL_COLOR_ATTACHMENT0 + i;
+    glDrawBuffers(static_cast<GLsizei>(count), bufs.data());
 }
 
 void FrameBufferObject::attachDepth(const TextureBuffer& surface)

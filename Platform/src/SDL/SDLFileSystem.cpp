@@ -45,7 +45,7 @@ const std::vector<std::string>& SDLFileSystem::getSearchPaths() const
     return mSearchPaths;
 }
 
-std::string SDLFileSystem::resolve(const std::string& name) const
+std::string SDLFileSystem::resolveOnDisk(const std::string& name) const
 {
     // First check if name is an absolute path or exists in current directory
     if (fileReadable(name))
@@ -62,14 +62,14 @@ std::string SDLFileSystem::resolve(const std::string& name) const
     return "";
 }
 
-bool SDLFileSystem::exists(const std::string& name) const
+bool SDLFileSystem::existsOnDisk(const std::string& name) const
 {
-    return !resolve(name).empty();
+    return !resolveOnDisk(name).empty();
 }
 
-ByteArray SDLFileSystem::readBinary(const std::string& name) const
+ByteArray SDLFileSystem::readBinaryOnDisk(const std::string& name) const
 {
-    std::string path = resolve(name);
+    std::string path = resolveOnDisk(name);
     if (path.empty())
     {
         Log::error("SDLFileSystem: file not found: %s", name.c_str());
@@ -104,14 +104,6 @@ ByteArray SDLFileSystem::readBinary(const std::string& name) const
     }
 
     return data;
-}
-
-std::string SDLFileSystem::readText(const std::string& name) const
-{
-    ByteArray data = readBinary(name);
-    if (data.empty())
-        return std::string();
-    return std::string(reinterpret_cast<const char*>(data.data()), data.size());
 }
 
 } // namespace Aurora

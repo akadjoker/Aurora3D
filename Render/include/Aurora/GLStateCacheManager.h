@@ -40,6 +40,11 @@ public:
     void deleteGLRenderBuffer(GLuint rbo);
 
     void setGLViewport(GLint x, GLint y, GLsizei width, GLsizei height);
+    // Clips both drawing and clear() to this rect - needed whenever more than
+    // one Viewport shares a RenderTarget (split-screen, etc). Call
+    // setScissorTest(false) to go back to affecting the whole target.
+    void setScissorTest(bool enabled);
+    void setGLScissor(GLint x, GLint y, GLsizei width, GLsizei height);
     void setDepthMask(bool enabled);
     void setDepthTest(bool enabled);
     void setCullFace(bool enabled);
@@ -60,6 +65,8 @@ private:
     GLuint mBoundReadFrameBuffer;
     GLuint mBoundRenderBuffer;
     GLint mViewport[4];
+    bool mScissorTest;
+    GLint mScissor[4];
     bool mDepthMask;
     bool mDepthTest;
     bool mCullFace;

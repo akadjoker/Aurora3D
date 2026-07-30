@@ -13,10 +13,14 @@ void GLStateCacheManager::initializeCache()
     mBoundDrawFrameBuffer = 0;
     mBoundReadFrameBuffer = 0;
     mBoundRenderBuffer = 0;
+    // Mirror the real GL context defaults here, not what RenderSystem::initialize()
+    // is about to request - otherwise its first setDepthTest(true)/setCullFace(true)
+    // sees "no change" against these and never issues the actual glEnable(), leaving
+    // depth testing and culling silently off for the whole run.
     mBlend = false;
-    mDepthTest = true;
+    mDepthTest = false;
     mDepthMask = true;
-    mCullFace = true;
+    mCullFace = false;
     mCullFaceMode = GL_BACK;
     mBlendSfactor = GL_ONE;
     mBlendDfactor = GL_ZERO;
@@ -24,6 +28,11 @@ void GLStateCacheManager::initializeCache()
     mViewport[1] = 0;
     mViewport[2] = 0;
     mViewport[3] = 0;
+    mScissorTest = false;
+    mScissor[0] = 0;
+    mScissor[1] = 0;
+    mScissor[2] = 0;
+    mScissor[3] = 0;
 }
 
 void GLStateCacheManager::bindGLBuffer(GLenum target, GLuint buffer)
@@ -163,6 +172,28 @@ void GLStateCacheManager::setGLViewport(GLint x, GLint y, GLsizei width, GLsizei
         mViewport[2] = width;
         mViewport[3] = height;
         glViewport(x, y, width, height);
+    }
+}
+
+void GLStateCacheManager::setScissorTest(bool enabled)
+{
+    if (mScissorTest != enabled)
+    {
+        mScissorTest = enabled;
+        if (enabled) glEnable(GL_SCISSOR_TEST);
+        else glDisable(GL_SCISSOR_TEST);
+    }
+}
+
+void GLStateCacheManager::setGLScissor(GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    if (mScissor[0] != x || mScissor[1] != y || mScissor[2] != width || mScissor[3] != height)
+    {
+        mScissor[0] = x;
+        mScissor[1] = y;
+        mScissor[2] = width;
+        mScissor[3] = height;
+        glScissor(x, y, width, height);
     }
 }
 

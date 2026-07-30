@@ -26,6 +26,12 @@ public:
     void* getDataPtr() { return mDataPtr; }
     const void* getDataPtr() const { return mDataPtr; }
 
+    // Read-only peek at the CPU-side shadow copy without a lock()/unlock()
+    // cycle (no re-upload triggered). The shadow buffer always mirrors the
+    // last data written, so this is safe to use any time - e.g. for picking
+    // or bounding box computation.
+    const void* getShadowData() const { return mShadowBuffer.data(); }
+
     size_t getSizeInBytes() const { return mSizeInBytes; }
     GLuint getGLBuffer() const { return mBufferId; }
 

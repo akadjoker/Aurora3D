@@ -105,6 +105,11 @@ public:
     void addTextureUnit(unsigned short unit, Texture* texture, const std::string& samplerName);
     const std::vector<PassTextureUnit>& getTextureUnits() const { return mTextureUnits; }
 
+    // Rebinds an already-added unit to a different texture (e.g. a
+    // post-process pass switching its input to the previous stage's output
+    // every frame). No-op if 'unit' was never added via addTextureUnit().
+    void setTextureUnitTexture(unsigned short unit, Texture* texture);
+
     // Advance texture frame animations. Call once per frame before rendering.
     void update(float dt)
     {

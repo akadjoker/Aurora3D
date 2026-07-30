@@ -24,11 +24,10 @@ public:
     void addSearchPath(const std::string& path) override;
     const std::vector<std::string>& getSearchPaths() const override;
 
-    bool exists(const std::string& name) const override;
-    std::string resolve(const std::string& name) const override;
-
-    ByteArray readBinary(const std::string& name) const override;
-    std::string readText(const std::string& name) const override;
+protected:
+    bool existsOnDisk(const std::string& name) const override;
+    std::string resolveOnDisk(const std::string& name) const override;
+    ByteArray readBinaryOnDisk(const std::string& name) const override;
 
 private:
     bool fileReadable(const std::string& path) const;

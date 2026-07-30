@@ -52,6 +52,19 @@ void Pass::addTextureUnit(unsigned short unit, Texture* texture, const std::stri
     mTextureUnits.emplace_back(unit, texture, samplerName);
 }
 
+void Pass::setTextureUnitTexture(unsigned short unit, Texture* texture)
+{
+    for (auto& tu : mTextureUnits)
+    {
+        if (tu.unit == unit)
+        {
+            tu.texture = texture;
+            tu.frames.clear();
+            return;
+        }
+    }
+}
+
 Technique* Material::createTechnique()
 {
     mTechnique = new Technique();

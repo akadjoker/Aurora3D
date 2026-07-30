@@ -12,6 +12,11 @@
 namespace Aurora
 {
 
+// GpuProgram::compile() prepends the right "#version ..." (and, on GLES,
+// default precision qualifiers) itself, chosen from the AURORA_GL_* macro
+// Aurora/OpenGL.h picked for this platform. Shader source files must NOT
+// contain their own #version line - GLSL only allows one, and the engine's
+// header always comes first.
 class GpuProgram
 {
 public:
@@ -56,7 +61,26 @@ enum AutoConstantType
     ACT_INVERSE_VIEW_MATRIX,      // view^-1 (world-space camera basis)
     ACT_CAMERA_POSITION,          // vec3, world space
     ACT_TIME,                     // float seconds
-    ACT_TEXTURE_VIEWPROJ_MATRIX   // RTT camera viewProj, for projective texturing
+    ACT_TEXTURE_VIEWPROJ_MATRIX,  // RTT camera viewProj, for projective texturing
+    ACT_LIGHT_COUNT,              // int, number of active lights fed to this pass
+    ACT_LIGHT_POSITION,           // vec3, indexed - world space (direction for LT_DIRECTIONAL)
+    ACT_LIGHT_DIRECTION,          // vec3, indexed - world space, normalized
+    ACT_LIGHT_DIFFUSE_COLOUR,     // vec3, indexed
+    ACT_LIGHT_ATTENUATION         // vec4(range, constant, linear, quadratic), indexed
+};
+
+// Upper bound on lights fed into AutoParamSource/shaders per pass. Keep in
+// sync with any GLSL array size using these auto-constants.
+static const size_t AURORA_MAX_LIGHTS = 8;
+
+// Per-light values the RenderSystem hands to shaders via ACT_LIGHT_*.
+struct LightAutoParams
+{
+    Vec3 position;
+    Vec3 direction;
+    Vec3 diffuse;
+    float range;
+    float attenConstant, attenLinear, attenQuadratic;
 };
 
 // Per-draw source of values for auto-constants. Filled by the RenderSystem.
@@ -69,7 +93,10 @@ struct AutoParamSource
     Vec3 cameraPosition;
     float time;
 
-    AutoParamSource() : time(0.0f) {}
+    LightAutoParams lights[AURORA_MAX_LIGHTS];
+    size_t lightCount;
+
+    AutoParamSource() : time(0.0f), lightCount(0) {}
 };
 
 class GpuProgramParameters
@@ -87,10 +114,15 @@ public:
     // versatile-material mechanism, mirroring Ogre's named auto constants.
     void setNamedAutoConstant(const std::string& name, AutoConstantType type);
 
+    // Indexed variant, for per-light auto-constants (ACT_LIGHT_*): index
+    // selects which entry of AutoParamSource::lights to read from.
+    void setNamedAutoConstant(const std::string& name, AutoConstantType type, size_t index);
+
     struct AutoConstantEntry
     {
         std::string name;
         AutoConstantType type;
+        size_t index; // light index for ACT_LIGHT_*, unused otherwise
     };
     const std::vector<AutoConstantEntry>& getAutoConstants() const { return mAutoConstants; }
 

@@ -38,7 +38,10 @@ GLenum VertexElement::getGLType() const
 
 bool VertexElement::getNormalized() const
 {
-    return (type == VET_UBYTE4);
+    // VET_UBYTE4 is shared by VES_COLOR (wants bytes mapped to [0,1] in the
+    // shader) and VES_BLEND_INDICES (raw bone indices - normalizing those
+    // would corrupt them, e.g. index 3 would arrive as 3/255 instead of 3.0).
+    return (type == VET_UBYTE4) && (semantic != VES_BLEND_INDICES);
 }
 
 void VertexDeclaration::addElement(unsigned short source, size_t offset, VertexElementType type,
@@ -61,15 +64,17 @@ size_t VertexDeclaration::getVertexSize(unsigned short source) const
     return size;
 }
 
-static int semanticToAttribIndex(VertexElementSemantic sem, unsigned short index)
+int VertexDeclaration::getAttribLocation(VertexElementSemantic semantic, unsigned short index)
 {
-    switch (sem)
+    switch (semantic)
     {
-        case VES_POSITION: return 0;
-        case VES_NORMAL:   return 1;
-        case VES_COLOR:    return 2;
-        case VES_TEXTURE_COORDINATES: return 3 + index;
-        case VES_TANGENT:  return 8;
+        case VES_POSITION:            return 0;
+        case VES_NORMAL:               return 1;
+        case VES_COLOR:                return 2;
+        case VES_TEXTURE_COORDINATES:  return 3 + index; // occupies 3..7 (5 UV sets)
+        case VES_TANGENT:               return 8;
+        case VES_BLEND_WEIGHTS:        return 9;
+        case VES_BLEND_INDICES:        return 10;
     }
     return 0;
 }
@@ -80,7 +85,7 @@ void VertexDeclaration::bind(unsigned short source, size_t vertexSize, const Har
     for (const auto& e : mElements)
     {
         if (e.source != source) continue;
-        int loc = semanticToAttribIndex(e.semantic, e.index);
+        int loc = getAttribLocation(e.semantic, e.index);
         glEnableVertexAttribArray(loc);
         glVertexAttribPointer(loc, e.getComponentCount(), e.getGLType(),
                               e.getNormalized() ? GL_TRUE : GL_FALSE,

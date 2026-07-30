@@ -5,9 +5,9 @@ Small OpenGL 3.3 rendering engine built for learning, Ogre3D architecture but wr
 ## Structure
 
 ```
-Engine/
-  include/Aurora/   Public engine headers
-  src/              Engine implementation (static library)
+Render/
+  include/Aurora/   Public render headers
+  src/              Render implementation (static library)
 Demos/Grass/        Grass demo executable
 extern/             glad, glm, stb_image (self-contained)
 build/              CMake build directory

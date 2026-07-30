@@ -14,7 +14,9 @@ enum VertexElementSemantic
     VES_NORMAL,
     VES_TEXTURE_COORDINATES,
     VES_COLOR,
-    VES_TANGENT
+    VES_TANGENT,
+    VES_BLEND_WEIGHTS,  // skeletal skinning: per-vertex bone weights (VET_FLOAT4)
+    VES_BLEND_INDICES   // skeletal skinning: per-vertex bone indices (VET_UBYTE4)
 };
 
 class HardwareVertexBuffer;  // forward declaration
@@ -56,6 +58,11 @@ public:
     size_t getVertexSize(unsigned short source) const;
 
     void bind(unsigned short source, size_t vertexSize, const HardwareVertexBuffer* buffer) const;
+
+    // Single source of truth for shader attribute locations - used by both
+    // bind() here and RenderSystem's attrib disable pass, so adding a new
+    // semantic only ever means touching this one function.
+    static int getAttribLocation(VertexElementSemantic semantic, unsigned short index);
 
 private:
     std::vector<VertexElement> mElements;

@@ -23,7 +23,9 @@ enum PixelFormat
     PF_R8,
     PF_DEPTH16,
     PF_DEPTH24,
-    PF_DEPTH32
+    PF_DEPTH32,
+    PF_R16F,
+    PF_RGBA16F
 };
 
 
@@ -54,6 +56,13 @@ public:
     void setAddressMode(TextureAddressMode mode) { mAddressMode = mode; }
 
     bool loadFromMemory(int width, int height, PixelFormat format, const unsigned char* data);
+
+    // Decodes an image file (PNG/JPG/TGA/BMP/...) via stb_image, resolved
+    // through Aurora::FileSystem (same search-path convention as shaders),
+    // and uploads it as PF_R8G8B8A8. Always forces 4 channels on decode so
+    // callers don't need to branch on source format.
+    bool loadFromFile(const std::string& name);
+
     bool createDepthBuffer(int width, int height, PixelFormat depthFormat);
 
     // Release the GL texture through the state cache. Called by the owner while

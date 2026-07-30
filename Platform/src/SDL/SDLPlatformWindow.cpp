@@ -4,6 +4,7 @@
 #include "SDLPlatformWindow.h"
 #include "Aurora/Log.h"
 #include "Aurora/OpenGL.h"
+#include "Aurora/FileSystem.h"
 #include "Aurora/Platform/Input.h"
 #include "SDLFileSystem.h"
 #include <SDL.h>
@@ -26,6 +27,10 @@ SDLPlatformWindow::~SDLPlatformWindow()
 
 bool SDLPlatformWindow::create(const std::string& title, int width, int height, bool debugContext)
 {
+#if defined(SDL_HINT_DBUS)
+    SDL_SetHint(SDL_HINT_DBUS, "0");
+#endif
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) < 0)
     {
         Log::error("SDL_Init failed: %s", SDL_GetError());
@@ -38,6 +43,9 @@ bool SDLPlatformWindow::create(const std::string& title, int width, int height, 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     if (debugContext)
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
 
@@ -89,6 +97,7 @@ void SDLPlatformWindow::destroy()
     }
     if (hadWindow)
         SDL_Quit();
+    FileSystem::setImplementation(nullptr);
     mRunning = false;
 }
 

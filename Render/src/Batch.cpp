@@ -19,13 +19,11 @@ static const float PI = 3.14159265359f;
 static const float DEG2RAD = PI / 180.0f;
 
 // ---------------------------------------------------------------------------
-// Shader sources — desktop uses GLSL #version 330 core,
-// mobile/web use GLSL ES #version 300 es.
+// Shader sources. No #version/precision here - GpuProgram::compile() injects
+// the right one for the active platform (desktop GLSL 330 core, GLES/WebGL
+// 300 es + default precision), so the same source compiles everywhere.
 // ---------------------------------------------------------------------------
-#if defined(AURORA_GL_DESKTOP) || defined(AURORA_GL_APPLE)
-
-static const char* VERTEX_SHADER_SOURCE = R"(
-#version 330 core
+static const char* VERTEX_SHADER_SOURCE = R"(#version 330 core
 layout(location = 0) in vec3 a_position;
 layout(location = 1) in vec2 a_texcoord;
 layout(location = 2) in vec4 a_color;
@@ -43,8 +41,7 @@ void main()
 }
 )";
 
-static const char* FRAGMENT_SHADER_SOURCE = R"(
-#version 330 core
+static const char* FRAGMENT_SHADER_SOURCE = R"(#version 330 core
 in vec2 v_texcoord;
 in vec4 v_color;
 
@@ -60,49 +57,7 @@ void main()
 }
 )";
 
-#else // AURORA_GL_WEB || AURORA_GL_ANDROID
 
-static const char* VERTEX_SHADER_SOURCE = R"(
-#version 300 es
-layout(location = 0) in vec3 a_position;
-layout(location = 1) in vec2 a_texcoord;
-layout(location = 2) in vec4 a_color;
-
-uniform mat4 u_mvp;
-
-out vec2 v_texcoord;
-out vec4 v_color;
-
-void main()
-{
-    gl_Position = u_mvp * vec4(a_position, 1.0);
-    v_texcoord = a_texcoord;
-    v_color = a_color;
-}
-)";
-
-static const char* FRAGMENT_SHADER_SOURCE = R"(
-#version 300 es
-precision mediump float;
-
-in vec2 v_texcoord;
-in vec4 v_color;
-
-uniform sampler2D u_texture;
-uniform vec4 u_tint;
-
-out vec4 FragColor;
-
-void main()
-{
-    vec4 texColor = texture(u_texture, v_texcoord);
-    FragColor = texColor * v_color;
-}
-)";
-
-#endif
- 
- 
 // ---------------------------------------------------------------------------
 // Constructor / Destructor
 // ---------------------------------------------------------------------------

@@ -11,6 +11,9 @@
 #include "Aurora/DepthBuffer.h"
 #include "Aurora/HardwareOcclusionQuery.h"
 #include "Aurora/RenderTarget.h"
+#include "Aurora/Viewport.h"
+#include "Aurora/Light.h"
+#include "Aurora/RenderPipeline.h"
 #include "Aurora/Log.h"
 #include <algorithm>
 
@@ -50,7 +53,8 @@ static GLenum sceneBlendFactorToGL(SceneBlendFactor f)
 }
 
 RenderSystem::RenderSystem()
-    : mWidth(0), mHeight(0), mStateCache(nullptr), mVAO(0), mBoundProgram(nullptr)
+    : mWidth(0), mHeight(0), mStateCache(nullptr), mVAO(0), mBoundProgram(nullptr),
+      mPipeline(new ForwardPipeline())
 {
     mProjection = Mat4();
     mView = Mat4();
@@ -60,6 +64,7 @@ RenderSystem::RenderSystem()
 RenderSystem::~RenderSystem()
 {
     shutdown();
+    delete mPipeline;
 }
 
 static void GLAPIENTRY glDebugCallback(GLenum source, GLenum type, GLuint id, GLenum severity,
@@ -143,12 +148,38 @@ void RenderSystem::clear(bool colour, bool depth, bool stencil)
     if (colour) mask |= GL_COLOR_BUFFER_BIT;
     if (depth) mask |= GL_DEPTH_BUFFER_BIT;
     if (stencil) mask |= GL_STENCIL_BUFFER_BIT;
-    if (mask) glClear(mask);
+    if (!mask) return;
+
+    // glClear(GL_DEPTH_BUFFER_BIT) is a no-op while glDepthMask is false -
+    // and it's left false after any full-screen pass (post-process, blit).
+    // Force it on for the clear so this always actually clears, regardless
+    // of whatever the previous draw last set the mask to.
+    if (depth) mStateCache->setDepthMask(true);
+    glClear(mask);
 }
 
 void RenderSystem::setViewport(int x, int y, int w, int h)
 {
     mStateCache->setGLViewport(x, y, w, h);
+}
+
+void RenderSystem::setViewport(Viewport* viewport)
+{
+    if (!viewport) return;
+
+    int x, y, w, h;
+    viewport->getActualDimensions(x, y, w, h);
+    mStateCache->setGLViewport(x, y, w, h);
+
+    if (viewport->coversWholeTarget())
+    {
+        mStateCache->setScissorTest(false);
+    }
+    else
+    {
+        mStateCache->setGLScissor(x, y, w, h);
+        mStateCache->setScissorTest(true);
+    }
 }
 
 void RenderSystem::setProjection(const Mat4& proj)
@@ -174,7 +205,11 @@ void RenderSystem::setRenderTarget(RenderTarget* target)
     }
     else
     {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        // Must go through the cache (not a raw glBindFramebuffer) - otherwise
+        // the cache keeps believing whatever FBO was bound last, and the next
+        // setRenderTarget(sameTarget) call sees "no change" and skips the
+        // real glBindFramebuffer, silently leaving rendering on this target.
+        mStateCache->bindGLFrameBuffer(GL_FRAMEBUFFER, 0);
         mStateCache->setGLViewport(0, 0, mWidth, mHeight);
     }
 }
@@ -229,15 +264,88 @@ void RenderSystem::applyPass(Pass* pass)
     src.textureViewProj = mTextureViewProj;
     src.cameraPosition = mView.inverted().getTrans();
     src.time = mTime;
+
+    size_t lightCount = 0;
+    for (Light* l : mLights)
+    {
+        if (lightCount >= AURORA_MAX_LIGHTS) break;
+        if (!l || !l->isVisible()) continue;
+        LightAutoParams& lp = src.lights[lightCount];
+        lp.position = (l->getType() == LT_DIRECTIONAL) ? -l->getDirection() : l->getPosition();
+        lp.direction = l->getDirection();
+        lp.diffuse = l->getDiffuseColour();
+        lp.range = l->getRange();
+        lp.attenConstant = l->getAttenuationConstant();
+        lp.attenLinear = l->getAttenuationLinear();
+        lp.attenQuadratic = l->getAttenuationQuadratic();
+        ++lightCount;
+    }
+    src.lightCount = lightCount;
+
     mBoundProgram->bindAutoConstants(*pass->getVertexProgramParameters(), src);
     mBoundProgram->bindAutoConstants(*pass->getFragmentProgramParameters(), src);
 }
 
+void RenderSystem::renderFullscreenPass(Pass* pass)
+{
+    applyPass(pass);
+    if (!pass || !mBoundProgram) return;
+
+    mStateCache->setDepthTest(false);
+    mStateCache->setDepthMask(false);
+    mStateCache->setCullFace(false);
+
+    // No vertex buffer bound: the shader synthesises the triangle from
+    // gl_VertexID, so all that's needed is *a* VAO current on the context.
+    mStateCache->bindGLVertexArray(mVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+void RenderSystem::addLight(Light* light)
+{
+    if (!light) return;
+    if (std::find(mLights.begin(), mLights.end(), light) == mLights.end())
+        mLights.push_back(light);
+}
+
+void RenderSystem::removeLight(Light* light)
+{
+    auto it = std::find(mLights.begin(), mLights.end(), light);
+    if (it != mLights.end()) mLights.erase(it);
+}
+
+void RenderSystem::clearLights()
+{
+    mLights.clear();
+}
+
+void RenderSystem::setRenderPipeline(RenderPipeline* pipeline)
+{
+    if (mPipeline == pipeline) return;
+    delete mPipeline;
+    mPipeline = pipeline;
+}
+
+void RenderSystem::renderQueue(RenderQueue& queue)
+{
+    if (mPipeline) mPipeline->render(*this, queue);
+}
+
 void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material)
 {
-    if (!subMesh || !subMesh->vertexData) return;
+    if (!subMesh || !subMesh->vertexData || !material) return;
 
-    Pass* pass = material ? material->getBestPass() : nullptr;
+    Technique* tech = material->getTechnique();
+    if (!tech) return;
+
+    // Multi-pass materials (additive lighting, stencil shadow, outline, ...)
+    // draw the same geometry once per Pass, each with its own state/program.
+    for (Pass* pass : tech->getPasses())
+        renderSubMeshWithPass(subMesh, pass);
+}
+
+void RenderSystem::renderSubMeshWithPass(SubMesh* subMesh, Pass* pass)
+{
     applyPass(pass);
 
     if (!pass || !mBoundProgram) return;
@@ -276,16 +384,81 @@ void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material)
 
     for (const auto& e : vd->vertexDeclaration->getElements())
     {
-        int loc = 0;
-        switch (e.semantic)
-        {
-            case VES_POSITION: loc = 0; break;
-            case VES_NORMAL: loc = 1; break;
-            case VES_COLOR: loc = 2; break;
-            case VES_TEXTURE_COORDINATES: loc = 3 + e.index; break;
-            case VES_TANGENT: loc = 8; break;
-        }
+        glDisableVertexAttribArray(VertexDeclaration::getAttribLocation(e.semantic, e.index));
+    }
+}
+
+void RenderSystem::renderSubMeshInstanced(SubMesh* subMesh, Material* material,
+    HardwareVertexBuffer* instanceBuffer, size_t instanceCount)
+{
+    if (!subMesh || !subMesh->vertexData || !material || !instanceBuffer || instanceCount == 0) return;
+
+    Technique* tech = material->getTechnique();
+    if (!tech) return;
+
+    for (Pass* pass : tech->getPasses())
+        renderSubMeshInstancedWithPass(subMesh, pass, instanceBuffer, instanceCount);
+}
+
+void RenderSystem::renderSubMeshInstancedWithPass(SubMesh* subMesh, Pass* pass,
+    HardwareVertexBuffer* instanceBuffer, size_t instanceCount)
+{
+    applyPass(pass);
+
+    if (!pass || !mBoundProgram) return;
+
+    // No uModel here - the instanced vertex shader reads the per-instance
+    // matrix from the attribute stream set up below instead.
+    mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uProj"), mProjection);
+    mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uView"), mView);
+
+    VertexData* vd = subMesh->vertexData;
+    HardwareVertexBuffer* vb = vd->vertexBufferBinding->getBuffer(0);
+    if (!vb) return;
+
+    mStateCache->bindGLVertexArray(mVAO);
+
+    mStateCache->bindGLBuffer(GL_ARRAY_BUFFER, vb->getGLBuffer());
+    vd->vertexDeclaration->bind(0, vb->getVertexSize(), vb);
+
+    // Per-instance world matrix: 4 consecutive vec4 attributes (one mat4,
+    // column-major to match Mat4::x[16]), advanced once per instance rather
+    // than once per vertex.
+    mStateCache->bindGLBuffer(GL_ARRAY_BUFFER, instanceBuffer->getGLBuffer());
+    GLsizei instanceStride = static_cast<GLsizei>(instanceBuffer->getVertexSize());
+    for (unsigned int col = 0; col < 4; ++col)
+    {
+        unsigned int loc = INSTANCE_MATRIX_ATTRIB_BASE + col;
+        glEnableVertexAttribArray(loc);
+        glVertexAttribPointer(loc, 4, GL_FLOAT, GL_FALSE, instanceStride,
+            reinterpret_cast<void*>(static_cast<size_t>(col) * 4 * sizeof(float)));
+        glVertexAttribDivisor(loc, 1);
+    }
+
+    if (subMesh->indexData && subMesh->indexData->indexBuffer)
+    {
+        HardwareIndexBuffer* ib = subMesh->indexData->indexBuffer;
+        mStateCache->bindGLBuffer(GL_ELEMENT_ARRAY_BUFFER, ib->getGLBuffer());
+        glDrawElementsInstanced(GL_TRIANGLES,
+                       static_cast<GLsizei>(subMesh->indexData->indexCount),
+                       ib->getType() == HardwareIndexBuffer::IT_16BIT ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT,
+                       reinterpret_cast<void*>(subMesh->indexData->indexStart *
+                           (ib->getType() == HardwareIndexBuffer::IT_16BIT ? 2 : 4)),
+                       static_cast<GLsizei>(instanceCount));
+    }
+    else
+    {
+        glDrawArraysInstanced(GL_TRIANGLES, static_cast<GLint>(vd->vertexStart),
+                     static_cast<GLsizei>(vd->vertexCount), static_cast<GLsizei>(instanceCount));
+    }
+
+    for (const auto& e : vd->vertexDeclaration->getElements())
+        glDisableVertexAttribArray(VertexDeclaration::getAttribLocation(e.semantic, e.index));
+    for (unsigned int col = 0; col < 4; ++col)
+    {
+        unsigned int loc = INSTANCE_MATRIX_ATTRIB_BASE + col;
         glDisableVertexAttribArray(loc);
+        glVertexAttribDivisor(loc, 0);
     }
 }
 
@@ -308,7 +481,7 @@ void RenderSystem::bindDepthBuffer(DepthBuffer* db)
 
 void RenderSystem::unbindDepthBuffer()
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    mStateCache->bindGLFrameBuffer(GL_FRAMEBUFFER, 0);
 }
 
 HardwareOcclusionQuery* RenderSystem::createOcclusionQuery()

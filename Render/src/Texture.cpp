@@ -4,6 +4,12 @@
 #include "Aurora/Texture.h"
 #include "Aurora/Log.h"
 #include "Aurora/GLStateCacheManager.h"
+#include "Aurora/FileSystem.h"
+#include "Aurora/ByteArray.h"
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_STDIO
+#include "stb_image.h"
 
 namespace Aurora
 {
@@ -26,6 +32,10 @@ static GLenum pixelFormatToGL(PixelFormat pf, GLenum& format, GLenum& type, int&
             format = GL_DEPTH_COMPONENT; type = GL_UNSIGNED_INT; channels = 1; return GL_DEPTH_COMPONENT24;
         case PF_DEPTH32:
             format = GL_DEPTH_COMPONENT; type = GL_FLOAT; channels = 1; return GL_DEPTH_COMPONENT32F;
+        case PF_R16F:
+            format = GL_RED; type = GL_FLOAT; channels = 1; return GL_R16F;
+        case PF_RGBA16F:
+            format = GL_RGBA; type = GL_FLOAT; channels = 4; return GL_RGBA16F;
         default:
             format = GL_RGBA; type = GL_UNSIGNED_BYTE; channels = 4; return GL_RGBA;
     }
@@ -101,6 +111,29 @@ bool Texture::loadFromMemory(int width, int height, PixelFormat format, const un
     glBindTexture(mType, 0);
 
     return true;
+}
+
+bool Texture::loadFromFile(const std::string& name)
+{
+    ByteArray fileData = FileSystem::getSingleton().readBinary(name);
+    if (fileData.empty())
+    {
+        Log::error("Texture::loadFromFile: could not read '%s'", name.c_str());
+        return false;
+    }
+
+    int w, h, channelsInFile;
+    unsigned char* pixels = stbi_load_from_memory(fileData.data(), static_cast<int>(fileData.size()),
+        &w, &h, &channelsInFile, 4);
+    if (!pixels)
+    {
+        Log::error("Texture::loadFromFile: decode failed for '%s': %s", name.c_str(), stbi_failure_reason());
+        return false;
+    }
+
+    bool ok = loadFromMemory(w, h, PF_R8G8B8A8, pixels);
+    stbi_image_free(pixels);
+    return ok;
 }
 
 bool Texture::createDepthBuffer(int width, int height, PixelFormat depthFormat)

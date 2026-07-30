@@ -1,9 +1,9 @@
-#version 330 core
 
 in vec3 vNormal;
 in vec2 vTexCoord;
 in float vHeight;
 
+uniform sampler2D uDiffuseMap;
 uniform vec3 uLightDir;
 uniform vec3 uLightColour;
 
@@ -11,18 +11,23 @@ out vec4 FragColor;
 
 void main()
 {
-    // Simple grass gradient: dark green at bottom, lighter at top
-    vec3 baseGreen = vec3(0.05, 0.25, 0.05);
-    vec3 topGreen  = vec3(0.35, 0.65, 0.15);
-    vec3 albedo = mix(baseGreen, topGreen, vHeight);
+    vec4 texColor = texture(uDiffuseMap, vTexCoord);
 
-    // Directional lighting
+    // Alpha-tested cutout: the blade texture is a quad with a grass-shaped
+    // alpha channel (gras_02.png) - reject anything outside the silhouette
+    // instead of blending, same technique as Ogre's GrassFp.glsl.
+    if (texColor.a < 0.5)
+        discard;
+
+    // Grass is a pair of intersecting flat quads, so a fixed "up" normal
+    // would go dark from the back - abs() lights both sides the same,
+    // matching Ogre's grass_vp (abs(dot(normal, light))).
     vec3 N = normalize(vNormal);
     vec3 L = normalize(-uLightDir);
-    float diff = max(dot(N, L), 0.0);
+    float diff = abs(dot(N, L));
 
-    vec3 ambient = vec3(0.03, 0.05, 0.03);
-    vec3 color = ambient + albedo * uLightColour * (diff + 0.2);
+    vec3 ambient = vec3(0.05, 0.07, 0.04);
+    vec3 color = texColor.rgb * (ambient + uLightColour * (diff + 0.15));
 
     FragColor = vec4(color, 1.0);
 }
