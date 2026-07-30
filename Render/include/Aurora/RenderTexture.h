@@ -3,6 +3,7 @@
 
 #include "Aurora/RenderTarget.h"
 #include "Aurora/Texture.h"
+#include "Aurora/FrameBufferObject.h"
 #include "Aurora/OpenGL.h"
 #include <map>
 #include <memory>
@@ -18,18 +19,21 @@ public:
 
     bool create();
 
+    // Release all GL objects owned by this render texture (FBO + textures).
+    // Called by the owning manager while the GL context is alive.
+    void release();
+
     void bind() override;
     void unbind() override;
 
     Texture* getColourTexture() const { return mColourTexture; }
     Texture* getDepthTexture() const { return mDepthTexture; }
-    GLuint getFBO() const { return mFBO; }
+    GLuint getFBO() const { return mFBO.getFBO(); }
 
 private:
     PixelFormat mColourFormat;
     bool mDepthBuffer;
-    GLuint mFBO;
-    GLuint mDepthRenderbuffer;
+    FrameBufferObject mFBO;
     Texture* mColourTexture;
     Texture* mDepthTexture;
 };

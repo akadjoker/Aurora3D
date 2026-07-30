@@ -12,6 +12,17 @@ namespace Aurora
 class VertexBufferBinding
 {
 public:
+    ~VertexBufferBinding()
+    {
+        for (auto& kv : mBindings) delete kv.second;
+    }
+
+    // Release GL buffers owned by this binding (memory freed in destructor).
+    void release()
+    {
+        for (auto& kv : mBindings) kv.second->release();
+    }
+
     void setBinding(unsigned short index, HardwareVertexBuffer* buffer);
     HardwareVertexBuffer* getBuffer(unsigned short index) const;
     const std::map<unsigned short, HardwareVertexBuffer*>& getBindings() const { return mBindings; }
@@ -33,6 +44,12 @@ public:
         delete vertexBufferBinding;
     }
 
+    // Release GL buffers held by this vertex data (memory freed in destructor).
+    void release()
+    {
+        vertexBufferBinding->release();
+    }
+
     size_t vertexStart;
     size_t vertexCount;
     VertexDeclaration* vertexDeclaration;
@@ -44,6 +61,17 @@ class IndexData
 public:
     IndexData()
         : indexStart(0), indexCount(0), indexBuffer(nullptr) {}
+
+    ~IndexData()
+    {
+        delete indexBuffer;
+    }
+
+    // Release the GL index buffer (memory freed in destructor).
+    void release()
+    {
+        if (indexBuffer) indexBuffer->release();
+    }
 
     size_t indexStart;
     size_t indexCount;

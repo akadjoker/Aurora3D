@@ -13,6 +13,9 @@ namespace Aurora
 class GLStateCacheManager
 {
 public:
+    // Sentinel meaning "we don't know what's bound" — forces the next real bind.
+    static const GLuint INVALID_BUFFER = 0xFFFFFFFFu;
+
     static GLStateCacheManager& getSingleton()
     {
         static GLStateCacheManager inst;
@@ -22,9 +25,20 @@ public:
     void initializeCache();
 
     void bindGLBuffer(GLenum target, GLuint buffer);
+    void deleteGLBuffer(GLenum target, GLuint buffer);
     void bindGLVertexArray(GLuint vao);
     void useGLProgram(GLuint program);
     void bindGLTexture(GLenum target, GLuint unit, GLuint texture);
+    void deleteGLTexture(GLenum target, GLuint texture);
+    // Drop any cached binding that references this texture id (Ogre parity).
+    void invalidateStateForTexture(GLuint texture);
+
+    // Framebuffer / renderbuffer state (Ogre GL3Plus parity).
+    void bindGLFrameBuffer(GLenum target, GLuint fbo);
+    void deleteGLFrameBuffer(GLenum target, GLuint fbo);
+    void bindGLRenderBuffer(GLuint rbo);
+    void deleteGLRenderBuffer(GLuint rbo);
+
     void setGLViewport(GLint x, GLint y, GLsizei width, GLsizei height);
     void setDepthMask(bool enabled);
     void setDepthTest(bool enabled);
@@ -42,6 +56,9 @@ private:
     GLuint mBoundProgram;
     std::map<GLenum, GLuint> mBoundBuffers;
     std::map<GLuint, std::map<GLenum, GLuint>> mBoundTextures;
+    GLuint mBoundDrawFrameBuffer;
+    GLuint mBoundReadFrameBuffer;
+    GLuint mBoundRenderBuffer;
     GLint mViewport[4];
     bool mDepthMask;
     bool mDepthTest;

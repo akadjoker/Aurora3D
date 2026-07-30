@@ -32,6 +32,10 @@ public:
     void bind() const;
     void uploadToGPU();  // called once between lock/unlock or after unlock
 
+    // Release the GL buffer through the state cache. Called by the owner while
+    // the GL context is alive; the destructor never touches GL.
+    void release();
+
 protected:
     GLuint mBufferId;
     GLenum mTarget;

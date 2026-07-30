@@ -52,6 +52,11 @@ public:
     void setView(const Mat4& view);
     void setModel(const Mat4& model);
 
+    // Auto-constant sources. setTime advances ACT_TIME; setTextureViewProj feeds
+    // ACT_TEXTURE_VIEWPROJ_MATRIX (projective texturing / RTT reflection).
+    void setTime(float t) { mTime = t; }
+    void setTextureViewProj(const Mat4& m) { mTextureViewProj = m; }
+
     // Render target support
     void setRenderTarget(RenderTarget* target);
 
@@ -81,6 +86,8 @@ private:
     GLuint mVAO;
 
     Mat4 mProjection, mView, mModel;
+    Mat4 mTextureViewProj;
+    float mTime = 0.0f;
     LinkedProgram* mBoundProgram;
     float mClearDepth = 1.0f;
     int mClearStencil = 0;

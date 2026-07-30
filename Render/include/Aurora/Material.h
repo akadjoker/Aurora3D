@@ -40,17 +40,57 @@ enum SceneBlendFactor
 struct PassTextureUnit
 {
     unsigned short unit;
-    Texture* texture;
+    Texture* texture;           // current/only frame (null when using animation)
     std::string samplerName;
 
+    // Texture frame animation (mirrors Ogre's setAnimatedTextureName).
+    // When frames is non-empty the engine cycles through them at fps rate.
+    std::vector<Texture*> frames;
+    float fps;                  // frames per second (0 = no animation)
+    float elapsed;              // internal accumulator - updated by Material::update()
+    unsigned int currentFrame;
+
     PassTextureUnit(unsigned short u, Texture* t, const std::string& name)
-        : unit(u), texture(t), samplerName(name) {}
+        : unit(u), texture(t), samplerName(name),
+          fps(0.0f), elapsed(0.0f), currentFrame(0) {}
+
+    // Set animated texture sequence. Ownership stays with whoever created the textures.
+    void setAnimatedTextures(const std::vector<Texture*>& texList, float framesPerSec)
+    {
+        frames = texList;
+        fps = framesPerSec;
+        elapsed = 0.0f;
+        currentFrame = 0;
+        texture = texList.empty() ? nullptr : texList[0];
+    }
+
+    // Advance animation; returns true if the active texture changed.
+    bool update(float dt)
+    {
+        if (frames.empty() || fps <= 0.0f) return false;
+        elapsed += dt;
+        float period = 1.0f / fps;
+        if (elapsed >= period)
+        {
+            elapsed -= period;
+            currentFrame = (currentFrame + 1) % static_cast<unsigned int>(frames.size());
+            texture = frames[currentFrame];
+            return true;
+        }
+        return false;
+    }
+
+    Texture* activeTexture() const { return texture; }
 };
 
 class Pass
 {
 public:
     Pass();
+    ~Pass() { delete mLinkedProgram; }
+
+    // Release the GL program owned by this pass (memory freed in destructor).
+    void release() { if (mLinkedProgram) mLinkedProgram->release(); }
 
     void setVertexProgram(const std::string& name);
     void setFragmentProgram(const std::string& name);
@@ -64,6 +104,12 @@ public:
 
     void addTextureUnit(unsigned short unit, Texture* texture, const std::string& samplerName);
     const std::vector<PassTextureUnit>& getTextureUnits() const { return mTextureUnits; }
+
+    // Advance texture frame animations. Call once per frame before rendering.
+    void update(float dt)
+    {
+        for (auto& tu : mTextureUnits) tu.update(dt);
+    }
 
     void setDepthWrite(bool enabled) { mDepthWrite = enabled; }
     bool getDepthWrite() const { return mDepthWrite; }
@@ -114,6 +160,12 @@ public:
         for (Pass* p : mPasses) delete p;
     }
 
+    // Release GL objects of all passes (memory freed in destructor).
+    void release()
+    {
+        for (Pass* p : mPasses) p->release();
+    }
+
 private:
     std::vector<Pass*> mPasses;
 };
@@ -124,9 +176,15 @@ public:
     explicit Material(const std::string& name) : mName(name), mTechnique(nullptr) {}
     ~Material() { delete mTechnique; }
 
+    // Release GL objects held by this material (memory freed in destructor).
+    void release() { if (mTechnique) mTechnique->release(); }
+
     Technique* createTechnique();
     Technique* getTechnique() const { return mTechnique; }
     Pass* getBestPass() const;
+
+    // Advance texture frame animations for all passes. Call once per frame.
+    void update(float dt) { if (mTechnique) for (Pass* p : mTechnique->getPasses()) p->update(dt); }
 
     const std::string& getName() const { return mName; }
 

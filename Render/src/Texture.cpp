@@ -60,8 +60,17 @@ Texture::Texture(const std::string& name, TextureType type)
 
 Texture::~Texture()
 {
+    // GL handles are released explicitly via release(); the destructor only
+    // frees CPU memory. Nothing to do here.
+}
+
+void Texture::release()
+{
     if (mTexture)
-        glDeleteTextures(1, &mTexture);
+    {
+        GLStateCacheManager::getSingleton().deleteGLTexture(mType, mTexture);
+        mTexture = 0;
+    }
 }
 
 bool Texture::loadFromMemory(int width, int height, PixelFormat format, const unsigned char* data)
@@ -145,6 +154,7 @@ void TextureManager::remove(const std::string& name)
     auto it = mTextures.find(name);
     if (it != mTextures.end())
     {
+        it->second->release();
         delete it->second;
         mTextures.erase(it);
     }
@@ -153,7 +163,10 @@ void TextureManager::remove(const std::string& name)
 void TextureManager::removeAll()
 {
     for (auto& kv : mTextures)
+    {
+        kv.second->release();
         delete kv.second;
+    }
     mTextures.clear();
 }
 

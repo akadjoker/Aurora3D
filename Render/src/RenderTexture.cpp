@@ -4,6 +4,8 @@
 #include "Aurora/RenderTexture.h"
 #include "Aurora/Log.h"
 #include "Aurora/Texture.h"
+#include "Aurora/TextureBuffer.h"
+#include "Aurora/GLStateCacheManager.h"
 
 namespace Aurora
 {
@@ -11,24 +13,27 @@ namespace Aurora
 RenderTexture::RenderTexture(const std::string& name, int width, int height, PixelFormat colourFormat, bool depthBuffer)
     : RenderTarget(name, width, height),
       mColourFormat(colourFormat), mDepthBuffer(depthBuffer),
-      mFBO(0), mDepthRenderbuffer(0), mColourTexture(nullptr), mDepthTexture(nullptr)
+      mColourTexture(nullptr), mDepthTexture(nullptr)
 {
 }
 
 RenderTexture::~RenderTexture()
 {
-    if (mFBO)
-        glDeleteFramebuffers(1, &mFBO);
-    if (mDepthRenderbuffer)
-        glDeleteRenderbuffers(1, &mDepthRenderbuffer);
+    // GL handles are freed via release(); the destructor only frees memory.
     delete mColourTexture;
     delete mDepthTexture;
 }
 
+void RenderTexture::release()
+{
+    if (mColourTexture) mColourTexture->release();
+    if (mDepthTexture) mDepthTexture->release();
+    mFBO.release();
+}
+
 bool RenderTexture::create()
 {
-    glGenFramebuffers(1, &mFBO);
-    glBindFramebuffer(GL_FRAMEBUFFER, mFBO);
+    mFBO.create();
 
     // Colour texture - render targets are re-rendered every frame, so no
     // mipmap chain is generated for them (bilinear, no TFO_TRILINEAR).
@@ -36,7 +41,7 @@ bool RenderTexture::create()
     mColourTexture->setFilter(TFO_BILINEAR);
     mColourTexture->setAddressMode(TAM_CLAMP);
     mColourTexture->loadFromMemory(mWidth, mHeight, mColourFormat, nullptr);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mColourTexture->getHandle(), 0);
+    mFBO.attachColour(TextureBuffer(mColourTexture->getHandle(), GL_TEXTURE_2D, 0, mWidth, mHeight));
 
     // Depth
     if (mDepthBuffer)
@@ -45,29 +50,25 @@ bool RenderTexture::create()
         mDepthTexture->setFilter(TFO_POINT);
         mDepthTexture->setAddressMode(TAM_CLAMP);
         mDepthTexture->createDepthBuffer(mWidth, mHeight, PF_DEPTH24);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, mDepthTexture->getHandle(), 0);
+        mFBO.attachDepth(TextureBuffer(mDepthTexture->getHandle(), GL_TEXTURE_2D, 0, mWidth, mHeight));
     }
 
-    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE)
-    {
-        Log::error("RenderTexture FBO incomplete: %d", status);
+    if (!mFBO.checkComplete())
         return false;
-    }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    FrameBufferObject::unbind();
     return true;
 }
 
 void RenderTexture::bind()
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, mFBO);
-    glViewport(0, 0, mWidth, mHeight);
+    mFBO.bind();
+    GLStateCacheManager::getSingleton().setGLViewport(0, 0, mWidth, mHeight);
 }
 
 void RenderTexture::unbind()
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    FrameBufferObject::unbind();
 }
 
 RenderTexture* RenderTextureManager::createManual(const std::string& name, int width, int height,
@@ -94,6 +95,7 @@ void RenderTextureManager::remove(const std::string& name)
     auto it = mRenderTextures.find(name);
     if (it != mRenderTextures.end())
     {
+        it->second->release();
         delete it->second;
         mRenderTextures.erase(it);
     }
@@ -102,7 +104,10 @@ void RenderTextureManager::remove(const std::string& name)
 void RenderTextureManager::removeAll()
 {
     for (auto& kv : mRenderTextures)
+    {
+        kv.second->release();
         delete kv.second;
+    }
     mRenderTextures.clear();
 }
 

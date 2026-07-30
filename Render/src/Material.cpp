@@ -89,6 +89,7 @@ void MaterialManager::remove(const std::string& name)
     auto it = mMaterials.find(name);
     if (it != mMaterials.end())
     {
+        it->second->release();
         delete it->second;
         mMaterials.erase(it);
     }
@@ -97,7 +98,10 @@ void MaterialManager::remove(const std::string& name)
 void MaterialManager::removeAll()
 {
     for (auto& kv : mMaterials)
+    {
+        kv.second->release();
         delete kv.second;
+    }
     mMaterials.clear();
 }
 

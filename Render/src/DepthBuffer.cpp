@@ -4,6 +4,7 @@
 #include "Aurora/DepthBuffer.h"
 #include "Aurora/Texture.h"
 #include "Aurora/Log.h"
+#include "Aurora/GLStateCacheManager.h"
 #include <string>
 
 namespace Aurora
@@ -17,23 +18,42 @@ DepthBuffer::DepthBuffer(int width, int height, bool createTexture)
 
 DepthBuffer::~DepthBuffer()
 {
-    if (mFBO)
-        glDeleteFramebuffers(1, &mFBO);
-    if (mDepthHandle && !mCreateTexture)
-        glDeleteRenderbuffers(1, &mDepthHandle);
-    if (mColourHandle)
-        glDeleteRenderbuffers(1, &mColourHandle);
+    // GL handles are freed via release(); the destructor only frees memory.
     delete mDepthTexture;
+}
+
+void DepthBuffer::release()
+{
+    GLStateCacheManager& cache = GLStateCacheManager::getSingleton();
+    if (mDepthTexture)
+        mDepthTexture->release();
+    if (mDepthHandle && !mCreateTexture)
+    {
+        cache.deleteGLRenderBuffer(mDepthHandle);
+        mDepthHandle = 0;
+    }
+    if (mColourHandle)
+    {
+        cache.deleteGLRenderBuffer(mColourHandle);
+        mColourHandle = 0;
+    }
+    if (mFBO)
+    {
+        cache.deleteGLFrameBuffer(GL_FRAMEBUFFER, mFBO);
+        mFBO = 0;
+    }
 }
 
 bool DepthBuffer::create()
 {
+    GLStateCacheManager& cache = GLStateCacheManager::getSingleton();
+
     glGenFramebuffers(1, &mFBO);
-    glBindFramebuffer(GL_FRAMEBUFFER, mFBO);
+    cache.bindGLFrameBuffer(GL_FRAMEBUFFER, mFBO);
 
     // Colour renderbuffer (needed for a complete framebuffer when rendering)
     glGenRenderbuffers(1, &mColourHandle);
-    glBindRenderbuffer(GL_RENDERBUFFER, mColourHandle);
+    cache.bindGLRenderBuffer(mColourHandle);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, mWidth, mHeight);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, mColourHandle);
 
@@ -48,7 +68,7 @@ bool DepthBuffer::create()
     else
     {
         glGenRenderbuffers(1, &mDepthHandle);
-        glBindRenderbuffer(GL_RENDERBUFFER, mDepthHandle);
+        cache.bindGLRenderBuffer(mDepthHandle);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, mWidth, mHeight);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, mDepthHandle);
     }
@@ -60,18 +80,18 @@ bool DepthBuffer::create()
         return false;
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    cache.bindGLFrameBuffer(GL_FRAMEBUFFER, 0);
     return true;
 }
 
 void DepthBuffer::bind()
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, mFBO);
+    GLStateCacheManager::getSingleton().bindGLFrameBuffer(GL_FRAMEBUFFER, mFBO);
 }
 
 void DepthBuffer::unbind()
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    GLStateCacheManager::getSingleton().bindGLFrameBuffer(GL_FRAMEBUFFER, 0);
 }
 
 } // namespace Aurora

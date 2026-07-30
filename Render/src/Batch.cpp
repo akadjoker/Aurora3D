@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
+#include <cmath>
 
 namespace Aurora
 {
@@ -112,6 +113,10 @@ BatchRenderer::BatchRenderer()
     , mCurrentMode(MODE_TRIANGLES)
     , mInBeginEnd(false)
     , mCurrentBlendMode(BLEND_ALPHA)
+    , mDepthTestEnabled(false)
+    , mDepthWriteEnabled(false)
+    , mBlendEnabled(true)
+    , mCullFaceEnabled(false)
     , mWindowWidth(800)
     , mWindowHeight(600)
     , mMvpLoc(-1)
@@ -162,10 +167,11 @@ bool BatchRenderer::Init(const Config& config)
     SetupFontTexture();
 
     // Setup default state
-    mStateCache->setBlend(true);
+    mStateCache->setBlend(mBlendEnabled);
     mStateCache->setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    mStateCache->setDepthTest(false);
-    mStateCache->setCullFace(false);
+    mStateCache->setDepthTest(mDepthTestEnabled);
+    mStateCache->setDepthMask(mDepthWriteEnabled);
+    mStateCache->setCullFace(mCullFaceEnabled);
 
     // Setup projection
     UpdateProjection();
@@ -180,13 +186,14 @@ bool BatchRenderer::Init(const Config& config)
 
 void BatchRenderer::Shutdown()
 {
-    delete mVBO;  mVBO = nullptr;
-    delete mIBO;  mIBO = nullptr;
+    if (mVBO) { mVBO->release(); delete mVBO; mVBO = nullptr; }
+    if (mIBO) { mIBO->release(); delete mIBO; mIBO = nullptr; }
+    if (mProgram) { mProgram->release(); delete mProgram; mProgram = nullptr; }
     if (mVAO) { glDeleteVertexArrays(1, &mVAO); mVAO = 0; }
-    if (mWhiteTexture) { glDeleteTextures(1, &mWhiteTexture); mWhiteTexture = 0; }
+    if (mWhiteTexture) { mStateCache->deleteGLTexture(GL_TEXTURE_2D, mWhiteTexture); mWhiteTexture = 0; }
     if (mFontTexture)
     {
-        glDeleteTextures(1, &mFontTexture);
+        mStateCache->deleteGLTexture(GL_TEXTURE_2D, mFontTexture);
         mFontTexture = 0;
     }
 
@@ -250,19 +257,19 @@ void BatchRenderer::LoadIdentity()
 
 void BatchRenderer::Translate(float x, float y, float z)
 {
-    mCurrentMatrix = Mat4::Translate(x, y, z) * mCurrentMatrix;
+    mCurrentMatrix = mCurrentMatrix * Mat4::Translate(x, y, z);
 }
 
 void BatchRenderer::Rotate(float angleDeg, float axisX, float axisY, float axisZ)
 {
     Vec3 axis(axisX, axisY, axisZ);
     float angleRad = angleDeg * (Pi / 180.0f);
-    mCurrentMatrix = Mat4::Rotate(axis, angleRad) * mCurrentMatrix;
+    mCurrentMatrix = mCurrentMatrix * Mat4::Rotate(axis, angleRad);
 }
 
 void BatchRenderer::Scale(float x, float y, float z)
 {
-    mCurrentMatrix = Mat4::Scale(x, y, z) * mCurrentMatrix;
+    mCurrentMatrix = mCurrentMatrix * Mat4::Scale(x, y, z);
 }
 
 // ---------------------------------------------------------------------------
@@ -331,6 +338,14 @@ void BatchRenderer::SetTexcoord(float u, float v)
     mCurrentTexcoord[1] = v;
 }
 
+void BatchRenderer::SetDefault3DState()
+{
+    mDepthTestEnabled = true;
+    mDepthWriteEnabled = true;
+    mBlendEnabled = false;
+    mCullFaceEnabled = false;
+}
+
 // ---------------------------------------------------------------------------
 // Immediate mode vertex submission
 // ---------------------------------------------------------------------------
@@ -379,16 +394,26 @@ void BatchRenderer::Begin(int mode)
     mInBeginEnd = true;
     mCurrentMode = mode;
 
-    // Start new draw call
+    // Start new draw call if mode, texture, or render state changed since the
+    // last one — this makes state flag changes (SetDepthTest/SetBlend/...)
+    // take effect immediately per draw call, regardless of flush timing.
     if (mDrawCalls.empty() ||
         mDrawCalls.back().mode != mode ||
-        mDrawCalls.back().textureId != mCurrentTextureId)
+        mDrawCalls.back().textureId != mCurrentTextureId ||
+        mDrawCalls.back().depthTest != mDepthTestEnabled ||
+        mDrawCalls.back().depthWrite != mDepthWriteEnabled ||
+        mDrawCalls.back().blend != mBlendEnabled ||
+        mDrawCalls.back().cullFace != mCullFaceEnabled)
     {
         DrawCall call;
         call.mode = mode;
         call.vertexCount = 0;
-        call.vertexAlignment = 0;
+        call.vertexAlignment = mVertices.size();  // vertices before this draw call
         call.textureId = mCurrentTextureId;
+        call.depthTest = mDepthTestEnabled;
+        call.depthWrite = mDepthWriteEnabled;
+        call.blend = mBlendEnabled;
+        call.cullFace = mCullFaceEnabled;
         mDrawCalls.push_back(call);
     }
 }
@@ -409,6 +434,7 @@ void BatchRenderer::End()
 
 void BatchRenderer::DrawLine(float x0, float y0, float x1, float y1)
 {
+    SetTextureId(mWhiteTexture);
     Begin(MODE_LINES);
     Vertex2(x0, y0);
     Vertex2(x1, y1);
@@ -417,6 +443,7 @@ void BatchRenderer::DrawLine(float x0, float y0, float x1, float y1)
 
 void BatchRenderer::DrawTriangle(float x1, float y1, float x2, float y2, float x3, float y3)
 {
+    SetTextureId(mWhiteTexture);
     Begin(MODE_TRIANGLES);
     Vertex2(x1, y1);
     Vertex2(x2, y2);
@@ -426,6 +453,7 @@ void BatchRenderer::DrawTriangle(float x1, float y1, float x2, float y2, float x
 
 void BatchRenderer::DrawRect(float x, float y, float width, float height, bool fill)
 {
+    SetTextureId(mWhiteTexture);
     if (fill)
     {
         Begin(MODE_TRIANGLES);
@@ -454,6 +482,7 @@ void BatchRenderer::DrawRect(float x, float y, float width, float height, bool f
 
 void BatchRenderer::DrawQuad(float x, float y, float width, float height)
 {
+    SetTextureId(mWhiteTexture);
     Begin(MODE_QUADS);
     Vertex2(x, y);
     Vertex2(x + width, y);
@@ -464,6 +493,7 @@ void BatchRenderer::DrawQuad(float x, float y, float width, float height)
 
 void BatchRenderer::DrawCircle(float cx, float cy, float radius, int segments)
 {
+    SetTextureId(mWhiteTexture);
     Begin(MODE_LINES);
     for (int i = 0; i < segments; ++i)
     {
@@ -486,11 +516,409 @@ void BatchRenderer::DrawPolyline(const float* xyPairs, int pointCount)
     if (!xyPairs || pointCount < 2)
         return;
 
+    SetTextureId(mWhiteTexture);
     Begin(MODE_LINES);
     for (int i = 0; i < pointCount - 1; ++i)
     {
         Vertex2(xyPairs[i * 2], xyPairs[i * 2 + 1]);
         Vertex2(xyPairs[(i + 1) * 2], xyPairs[(i + 1) * 2 + 1]);
+    }
+    End();
+}
+
+void BatchRenderer::DrawThickLine(float x0, float y0, float x1, float y1, float thickness)
+{
+    float dx = x1 - x0, dy = y1 - y0;
+    float len = sqrtf(dx * dx + dy * dy);
+    if (len <= 0.0f) return;
+    float nx = -dy / len * thickness * 0.5f;
+    float ny =  dx / len * thickness * 0.5f;
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_TRIANGLES);
+    Vertex2(x0 + nx, y0 + ny); Vertex2(x0 - nx, y0 - ny); Vertex2(x1 - nx, y1 - ny);
+    Vertex2(x0 + nx, y0 + ny); Vertex2(x1 - nx, y1 - ny); Vertex2(x1 + nx, y1 + ny);
+    End();
+}
+
+void BatchRenderer::DrawEllipse(float cx, float cy, float rx, float ry, bool fill, int segments)
+{
+    if (segments < 3) segments = 3;
+    float step = 2.0f * PI / (float)segments;
+    SetTextureId(mWhiteTexture);
+    if (fill)
+    {
+        Begin(MODE_TRIANGLES);
+        for (int i = 0; i < segments; ++i)
+        {
+            float a0 = i * step, a1 = (i + 1) * step;
+            Vertex2(cx, cy);
+            Vertex2(cx + rx * cosf(a0), cy + ry * sinf(a0));
+            Vertex2(cx + rx * cosf(a1), cy + ry * sinf(a1));
+        }
+        End();
+    }
+    else
+    {
+        Begin(MODE_LINES);
+        for (int i = 0; i < segments; ++i)
+        {
+            float a0 = i * step, a1 = (i + 1) * step;
+            Vertex2(cx + rx * cosf(a0), cy + ry * sinf(a0));
+            Vertex2(cx + rx * cosf(a1), cy + ry * sinf(a1));
+        }
+        End();
+    }
+}
+
+void BatchRenderer::DrawArc(float cx, float cy, float radius, float startDeg, float endDeg, int segments)
+{
+    if (segments < 1) segments = 1;
+    float a0 = startDeg * DEG2RAD;
+    float step = (endDeg - startDeg) * DEG2RAD / (float)segments;
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_LINES);
+    for (int i = 0; i < segments; ++i)
+    {
+        float t0 = a0 + i * step, t1 = a0 + (i + 1) * step;
+        Vertex2(cx + radius * cosf(t0), cy + radius * sinf(t0));
+        Vertex2(cx + radius * cosf(t1), cy + radius * sinf(t1));
+    }
+    End();
+}
+
+void BatchRenderer::DrawRing(float cx, float cy, float rInner, float rOuter, bool fill, int segments)
+{
+    if (segments < 3) segments = 3;
+    float step = 2.0f * PI / (float)segments;
+    SetTextureId(mWhiteTexture);
+    if (fill)
+    {
+        Begin(MODE_TRIANGLES);
+        for (int i = 0; i < segments; ++i)
+        {
+            float a0 = i * step, a1 = (i + 1) * step;
+            float ix0 = cx + rInner * cosf(a0), iy0 = cy + rInner * sinf(a0);
+            float ox0 = cx + rOuter * cosf(a0), oy0 = cy + rOuter * sinf(a0);
+            float ix1 = cx + rInner * cosf(a1), iy1 = cy + rInner * sinf(a1);
+            float ox1 = cx + rOuter * cosf(a1), oy1 = cy + rOuter * sinf(a1);
+            Vertex2(ix0, iy0); Vertex2(ox0, oy0); Vertex2(ox1, oy1);
+            Vertex2(ix0, iy0); Vertex2(ox1, oy1); Vertex2(ix1, iy1);
+        }
+        End();
+    }
+    else
+    {
+        DrawCircle(cx, cy, rInner, segments);
+        DrawCircle(cx, cy, rOuter, segments);
+    }
+}
+
+void BatchRenderer::DrawPolygon(float cx, float cy, int sides, float radius, float rotDeg, bool fill)
+{
+    if (sides < 3) sides = 3;
+    float step = 2.0f * PI / (float)sides;
+    float rot  = rotDeg * DEG2RAD;
+    SetTextureId(mWhiteTexture);
+    if (fill)
+    {
+        Begin(MODE_TRIANGLES);
+        for (int i = 0; i < sides; ++i)
+        {
+            float a0 = rot + i * step, a1 = rot + (i + 1) * step;
+            Vertex2(cx, cy);
+            Vertex2(cx + radius * cosf(a0), cy + radius * sinf(a0));
+            Vertex2(cx + radius * cosf(a1), cy + radius * sinf(a1));
+        }
+        End();
+    }
+    else
+    {
+        Begin(MODE_LINES);
+        for (int i = 0; i < sides; ++i)
+        {
+            float a0 = rot + i * step, a1 = rot + (i + 1) * step;
+            Vertex2(cx + radius * cosf(a0), cy + radius * sinf(a0));
+            Vertex2(cx + radius * cosf(a1), cy + radius * sinf(a1));
+        }
+        End();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3D debug primitives
+// ---------------------------------------------------------------------------
+
+void BatchRenderer::DrawLine3D(float x0, float y0, float z0, float x1, float y1, float z1)
+{
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_LINES);
+    Vertex3(x0, y0, z0);
+    Vertex3(x1, y1, z1);
+    End();
+}
+
+void BatchRenderer::DrawWireBox(float minX, float minY, float minZ,
+                                float maxX, float maxY, float maxZ)
+{
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_LINES);
+    // Bottom face
+    Vertex3(minX, minY, minZ); Vertex3(maxX, minY, minZ);
+    Vertex3(maxX, minY, minZ); Vertex3(maxX, minY, maxZ);
+    Vertex3(maxX, minY, maxZ); Vertex3(minX, minY, maxZ);
+    Vertex3(minX, minY, maxZ); Vertex3(minX, minY, minZ);
+    // Top face
+    Vertex3(minX, maxY, minZ); Vertex3(maxX, maxY, minZ);
+    Vertex3(maxX, maxY, minZ); Vertex3(maxX, maxY, maxZ);
+    Vertex3(maxX, maxY, maxZ); Vertex3(minX, maxY, maxZ);
+    Vertex3(minX, maxY, maxZ); Vertex3(minX, maxY, minZ);
+    // Verticals
+    Vertex3(minX, minY, minZ); Vertex3(minX, maxY, minZ);
+    Vertex3(maxX, minY, minZ); Vertex3(maxX, maxY, minZ);
+    Vertex3(maxX, minY, maxZ); Vertex3(maxX, maxY, maxZ);
+    Vertex3(minX, minY, maxZ); Vertex3(minX, maxY, maxZ);
+    End();
+}
+
+void BatchRenderer::DrawWireSphere(float cx, float cy, float cz, float radius, int segments)
+{
+    float step = 2.0f * PI / (float)segments;
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_LINES);
+    for (int i = 0; i < segments; ++i)
+    {
+        float a0 = i * step, a1 = (i + 1) * step;
+        Vertex3(cx + radius * cosf(a0), cy + radius * sinf(a0), cz);
+        Vertex3(cx + radius * cosf(a1), cy + radius * sinf(a1), cz);
+        Vertex3(cx + radius * cosf(a0), cy, cz + radius * sinf(a0));
+        Vertex3(cx + radius * cosf(a1), cy, cz + radius * sinf(a1));
+        Vertex3(cx, cy + radius * sinf(a0), cz + radius * cosf(a0));
+        Vertex3(cx, cy + radius * sinf(a1), cz + radius * cosf(a1));
+    }
+    End();
+}
+
+void BatchRenderer::DrawWireCylinder(float cx, float cy, float cz, float radius, float height, int segments)
+{
+    float halfH = height * 0.5f;
+    float step  = 2.0f * PI / (float)segments;
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_LINES);
+    for (int i = 0; i < segments; ++i)
+    {
+        float a0 = i * step, a1 = (i + 1) * step;
+        float x0 = radius * cosf(a0), z0 = radius * sinf(a0);
+        float x1 = radius * cosf(a1), z1 = radius * sinf(a1);
+        // bottom ring
+        Vertex3(cx + x0, cy - halfH, cz + z0); Vertex3(cx + x1, cy - halfH, cz + z1);
+        // top ring
+        Vertex3(cx + x0, cy + halfH, cz + z0); Vertex3(cx + x1, cy + halfH, cz + z1);
+    }
+    // 4 vertical lines
+    for (int i = 0; i < 4; ++i)
+    {
+        float a = i * (PI * 0.5f);
+        Vertex3(cx + radius * cosf(a), cy - halfH, cz + radius * sinf(a));
+        Vertex3(cx + radius * cosf(a), cy + halfH, cz + radius * sinf(a));
+    }
+    End();
+}
+
+void BatchRenderer::DrawWireCapsule(float cx, float cy, float cz, float radius, float height, int segments)
+{
+    float halfH  = height * 0.5f;
+    float step   = 2.0f * PI / (float)segments;
+    int   hsegs  = segments / 2;
+    float hstep  = PI / (float)hsegs; // full meridian (equator -> pole -> equator)
+
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_LINES);
+    // Cylinder rings
+    for (int i = 0; i < segments; ++i)
+    {
+        float a0 = i * step, a1 = (i + 1) * step;
+        Vertex3(cx + radius * cosf(a0), cy - halfH, cz + radius * sinf(a0));
+        Vertex3(cx + radius * cosf(a1), cy - halfH, cz + radius * sinf(a1));
+        Vertex3(cx + radius * cosf(a0), cy + halfH, cz + radius * sinf(a0));
+        Vertex3(cx + radius * cosf(a1), cy + halfH, cz + radius * sinf(a1));
+    }
+    // 4 vertical lines
+    for (int i = 0; i < 4; ++i)
+    {
+        float a = i * (PI * 0.5f);
+        Vertex3(cx + radius * cosf(a), cy - halfH, cz + radius * sinf(a));
+        Vertex3(cx + radius * cosf(a), cy + halfH, cz + radius * sinf(a));
+    }
+    // Top hemisphere — full meridians through the pole (XZ front/back and left/right),
+    // matching the equator points used by the vertical lines above.
+    for (int i = 0; i < hsegs; ++i)
+    {
+        float t0 = i * hstep, t1 = (i + 1) * hstep;
+        Vertex3(cx + radius * cosf(t0), cy + halfH + radius * sinf(t0), cz);
+        Vertex3(cx + radius * cosf(t1), cy + halfH + radius * sinf(t1), cz);
+        Vertex3(cx, cy + halfH + radius * sinf(t0), cz + radius * cosf(t0));
+        Vertex3(cx, cy + halfH + radius * sinf(t1), cz + radius * cosf(t1));
+    }
+    // Bottom hemisphere — mirrored meridians, dome hanging below.
+    for (int i = 0; i < hsegs; ++i)
+    {
+        float t0 = i * hstep, t1 = (i + 1) * hstep;
+        Vertex3(cx + radius * cosf(t0), cy - halfH - radius * sinf(t0), cz);
+        Vertex3(cx + radius * cosf(t1), cy - halfH - radius * sinf(t1), cz);
+        Vertex3(cx, cy - halfH - radius * sinf(t0), cz + radius * cosf(t0));
+        Vertex3(cx, cy - halfH - radius * sinf(t1), cz + radius * cosf(t1));
+    }
+    End();
+}
+
+void BatchRenderer::DrawSolidBox(float minX, float minY, float minZ, float maxX, float maxY, float maxZ)
+{
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_TRIANGLES);
+    // Bottom (Y-)
+    Vertex3(minX,minY,minZ); Vertex3(maxX,minY,maxZ); Vertex3(maxX,minY,minZ);
+    Vertex3(minX,minY,minZ); Vertex3(minX,minY,maxZ); Vertex3(maxX,minY,maxZ);
+    // Top (Y+)
+    Vertex3(minX,maxY,minZ); Vertex3(maxX,maxY,minZ); Vertex3(maxX,maxY,maxZ);
+    Vertex3(minX,maxY,minZ); Vertex3(maxX,maxY,maxZ); Vertex3(minX,maxY,maxZ);
+    // Front (Z-)
+    Vertex3(minX,minY,minZ); Vertex3(maxX,maxY,minZ); Vertex3(minX,maxY,minZ);
+    Vertex3(minX,minY,minZ); Vertex3(maxX,minY,minZ); Vertex3(maxX,maxY,minZ);
+    // Back (Z+)
+    Vertex3(minX,minY,maxZ); Vertex3(minX,maxY,maxZ); Vertex3(maxX,maxY,maxZ);
+    Vertex3(minX,minY,maxZ); Vertex3(maxX,maxY,maxZ); Vertex3(maxX,minY,maxZ);
+    // Left (X-)
+    Vertex3(minX,minY,minZ); Vertex3(minX,maxY,maxZ); Vertex3(minX,minY,maxZ);
+    Vertex3(minX,minY,minZ); Vertex3(minX,maxY,minZ); Vertex3(minX,maxY,maxZ);
+    // Right (X+)
+    Vertex3(maxX,minY,minZ); Vertex3(maxX,minY,maxZ); Vertex3(maxX,maxY,maxZ);
+    Vertex3(maxX,minY,minZ); Vertex3(maxX,maxY,maxZ); Vertex3(maxX,maxY,minZ);
+    End();
+}
+
+void BatchRenderer::DrawSolidSphere(float cx, float cy, float cz, float radius, int rings, int segments)
+{
+    float rstep = PI / (float)rings;
+    float sstep = 2.0f * PI / (float)segments;
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_TRIANGLES);
+    for (int r = 0; r < rings; ++r)
+    {
+        float phi0 = r * rstep, phi1 = (r + 1) * rstep;
+        for (int s = 0; s < segments; ++s)
+        {
+            float th0 = s * sstep, th1 = (s + 1) * sstep;
+            float x00 = radius * sinf(phi0) * cosf(th0), y00 = radius * cosf(phi0), z00 = radius * sinf(phi0) * sinf(th0);
+            float x10 = radius * sinf(phi1) * cosf(th0), y10 = radius * cosf(phi1), z10 = radius * sinf(phi1) * sinf(th0);
+            float x01 = radius * sinf(phi0) * cosf(th1), y01 = radius * cosf(phi0), z01 = radius * sinf(phi0) * sinf(th1);
+            float x11 = radius * sinf(phi1) * cosf(th1), y11 = radius * cosf(phi1), z11 = radius * sinf(phi1) * sinf(th1);
+            Vertex3(cx+x00,cy+y00,cz+z00); Vertex3(cx+x10,cy+y10,cz+z10); Vertex3(cx+x11,cy+y11,cz+z11);
+            Vertex3(cx+x00,cy+y00,cz+z00); Vertex3(cx+x11,cy+y11,cz+z11); Vertex3(cx+x01,cy+y01,cz+z01);
+        }
+    }
+    End();
+}
+
+void BatchRenderer::DrawSolidCylinder(float cx, float cy, float cz, float radius, float height, int segments)
+{
+    float halfH = height * 0.5f;
+    float step  = 2.0f * PI / (float)segments;
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_TRIANGLES);
+    for (int i = 0; i < segments; ++i)
+    {
+        float a0 = i * step, a1 = (i + 1) * step;
+        float x0 = radius * cosf(a0), z0 = radius * sinf(a0);
+        float x1 = radius * cosf(a1), z1 = radius * sinf(a1);
+        // side
+        Vertex3(cx+x0,cy-halfH,cz+z0); Vertex3(cx+x1,cy-halfH,cz+z1); Vertex3(cx+x1,cy+halfH,cz+z1);
+        Vertex3(cx+x0,cy-halfH,cz+z0); Vertex3(cx+x1,cy+halfH,cz+z1); Vertex3(cx+x0,cy+halfH,cz+z0);
+        // bottom cap
+        Vertex3(cx,cy-halfH,cz); Vertex3(cx+x1,cy-halfH,cz+z1); Vertex3(cx+x0,cy-halfH,cz+z0);
+        // top cap
+        Vertex3(cx,cy+halfH,cz); Vertex3(cx+x0,cy+halfH,cz+z0); Vertex3(cx+x1,cy+halfH,cz+z1);
+    }
+    End();
+}
+
+void BatchRenderer::DrawSolidCapsule(float cx, float cy, float cz, float radius, float height, int rings, int segments)
+{
+    float halfH  = height * 0.5f;
+    float sstep  = 2.0f * PI / (float)segments;
+    float hstep  = (PI * 0.5f) / (float)rings;
+
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_TRIANGLES);
+    // Cylinder side
+    for (int i = 0; i < segments; ++i)
+    {
+        float a0 = i * sstep, a1 = (i + 1) * sstep;
+        float x0 = radius * cosf(a0), z0 = radius * sinf(a0);
+        float x1 = radius * cosf(a1), z1 = radius * sinf(a1);
+        Vertex3(cx+x0,cy-halfH,cz+z0); Vertex3(cx+x1,cy-halfH,cz+z1); Vertex3(cx+x1,cy+halfH,cz+z1);
+        Vertex3(cx+x0,cy-halfH,cz+z0); Vertex3(cx+x1,cy+halfH,cz+z1); Vertex3(cx+x0,cy+halfH,cz+z0);
+    }
+    // Top hemisphere (theta 0..PI/2, offset +halfH)
+    for (int r = 0; r < rings; ++r)
+    {
+        float t0 = r * hstep, t1 = (r + 1) * hstep;
+        for (int s = 0; s < segments; ++s)
+        {
+            float a0 = s * sstep, a1 = (s + 1) * sstep;
+            float x00=radius*sinf(t0)*cosf(a0), y00=radius*cosf(t0), z00=radius*sinf(t0)*sinf(a0);
+            float x10=radius*sinf(t1)*cosf(a0), y10=radius*cosf(t1), z10=radius*sinf(t1)*sinf(a0);
+            float x01=radius*sinf(t0)*cosf(a1), y01=radius*cosf(t0), z01=radius*sinf(t0)*sinf(a1);
+            float x11=radius*sinf(t1)*cosf(a1), y11=radius*cosf(t1), z11=radius*sinf(t1)*sinf(a1);
+            Vertex3(cx+x00,cy+halfH+y00,cz+z00); Vertex3(cx+x10,cy+halfH+y10,cz+z10); Vertex3(cx+x11,cy+halfH+y11,cz+z11);
+            Vertex3(cx+x00,cy+halfH+y00,cz+z00); Vertex3(cx+x11,cy+halfH+y11,cz+z11); Vertex3(cx+x01,cy+halfH+y01,cz+z01);
+        }
+    }
+    // Bottom hemisphere (theta PI/2..PI, offset -halfH)
+    for (int r = 0; r < rings; ++r)
+    {
+        float t0 = PI*0.5f + r*hstep, t1 = PI*0.5f + (r+1)*hstep;
+        for (int s = 0; s < segments; ++s)
+        {
+            float a0 = s * sstep, a1 = (s + 1) * sstep;
+            float x00=radius*sinf(t0)*cosf(a0), y00=radius*cosf(t0), z00=radius*sinf(t0)*sinf(a0);
+            float x10=radius*sinf(t1)*cosf(a0), y10=radius*cosf(t1), z10=radius*sinf(t1)*sinf(a0);
+            float x01=radius*sinf(t0)*cosf(a1), y01=radius*cosf(t0), z01=radius*sinf(t0)*sinf(a1);
+            float x11=radius*sinf(t1)*cosf(a1), y11=radius*cosf(t1), z11=radius*sinf(t1)*sinf(a1);
+            Vertex3(cx+x00,cy-halfH+y00,cz+z00); Vertex3(cx+x10,cy-halfH+y10,cz+z10); Vertex3(cx+x11,cy-halfH+y11,cz+z11);
+            Vertex3(cx+x00,cy-halfH+y00,cz+z00); Vertex3(cx+x11,cy-halfH+y11,cz+z11); Vertex3(cx+x01,cy-halfH+y01,cz+z01);
+        }
+    }
+    End();
+}
+
+void BatchRenderer::DrawAxis(float x, float y, float z, float size)
+{
+    unsigned int savedColor = mCurrentColor;
+    SetTextureId(mWhiteTexture);
+
+    // X - red
+    SetColor((unsigned char)255, (unsigned char)0, (unsigned char)0, (unsigned char)255);
+    Begin(MODE_LINES); Vertex3(x, y, z); Vertex3(x + size, y, z); End();
+    // Y - green
+    SetColor((unsigned char)0, (unsigned char)255, (unsigned char)0, (unsigned char)255);
+    Begin(MODE_LINES); Vertex3(x, y, z); Vertex3(x, y + size, z); End();
+    // Z - blue
+    SetColor((unsigned char)0, (unsigned char)0, (unsigned char)255, (unsigned char)255);
+    Begin(MODE_LINES); Vertex3(x, y, z); Vertex3(x, y, z + size); End();
+
+    mCurrentColor = savedColor;
+}
+
+void BatchRenderer::DrawWireGrid(float y, float halfSize, int cells)
+{
+    float step = (2.0f * halfSize) / (float)cells;
+    SetTextureId(mWhiteTexture);
+    Begin(MODE_LINES);
+    for (int i = 0; i <= cells; ++i)
+    {
+        float t = -halfSize + i * step;
+        Vertex3(t, y, -halfSize); Vertex3(t, y,  halfSize);
+        Vertex3(-halfSize, y, t); Vertex3( halfSize, y, t);
     }
     End();
 }
@@ -660,6 +1088,10 @@ void BatchRenderer::FlushBatch()
 
     clock_t start = clock();
 
+    // Bind our VAO first so index-buffer uploads (routed through the state
+    // cache) target this VAO's element binding, not whatever VAO was last used.
+    mStateCache->bindGLVertexArray(mVAO);
+
     // Upload vertex data via HardwareBuffer (lock → memcpy → unlock = uploadToGPU)
     size_t vertexBufferSize = mVertices.size() * sizeof(Vertex);
     mVBO->lock();
@@ -679,12 +1111,13 @@ void BatchRenderer::FlushBatch()
             size_t quadCount = call.vertexCount / 4;
             for (size_t q = 0; q < quadCount; ++q)
             {
-                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 0));
-                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 1));
-                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 2));
-                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 0));
-                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 2));
-                mIndices.push_back(static_cast<unsigned short>(vertexOffset + q * 4 + 3));
+                size_t baseVertex = call.vertexAlignment + q * 4;
+                mIndices.push_back(static_cast<unsigned short>(baseVertex + 0));
+                mIndices.push_back(static_cast<unsigned short>(baseVertex + 1));
+                mIndices.push_back(static_cast<unsigned short>(baseVertex + 2));
+                mIndices.push_back(static_cast<unsigned short>(baseVertex + 0));
+                mIndices.push_back(static_cast<unsigned short>(baseVertex + 2));
+                mIndices.push_back(static_cast<unsigned short>(baseVertex + 3));
             }
             vertexOffset += call.vertexCount;
         }
@@ -724,18 +1157,13 @@ void BatchRenderer::FlushBatch()
 
 void BatchRenderer::ApplyDrawCalls()
 {
-    // Ensure 2D-friendly state before drawing
-    mStateCache->setDepthTest(false);
-    mStateCache->setCullFace(false);
-    mStateCache->setBlend(true);
-    mStateCache->setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
     // Bind shader and set uniforms
     mStateCache->useGLProgram(mProgram->getProgramHandle());
     mProgram->setUniformMat4(mMvpLoc, mProjection.x);
 
-    // Bind VAO
-    glBindVertexArray(mVAO);
+    // Bind VAO via state cache (keeps cache aligned; avoids leaking
+    // the batch VAO into the 3D render path)
+    mStateCache->bindGLVertexArray(mVAO);
 
     size_t vertexOffset = 0;
 
@@ -743,12 +1171,19 @@ void BatchRenderer::ApplyDrawCalls()
     {
         const DrawCall& call = mDrawCalls[i];
 
+        // Swap GL state per draw call — each call carries the state that was
+        // active when it was created, so mixed 2D/3D flags in one flush are
+        // applied correctly instead of using whatever is current at flush time.
+        mStateCache->setDepthTest(call.depthTest);
+        mStateCache->setDepthMask(call.depthWrite);
+        mStateCache->setCullFace(call.cullFace);
+        mStateCache->setBlend(call.blend);
+        if (call.blend)
+            mStateCache->setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
         // Bind texture via state cache
         GLuint tex = (call.textureId != 0) ? call.textureId : mWhiteTexture;
         mStateCache->bindGLTexture(GL_TEXTURE_2D, 0, tex);
-
-        // Set blend mode
-        // (Already set by SetBlendMode, but we could optimize here)
 
         // Draw
         GLenum prim = GL_TRIANGLES;
@@ -878,7 +1313,7 @@ void BatchRenderer::SetupFontTexture()
     }
 
     glGenTextures(1, &mFontTexture);
-    glBindTexture(GL_TEXTURE_2D, mFontTexture);
+    mStateCache->bindGLTexture(GL_TEXTURE_2D, 0, mFontTexture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, FONT_ATLAS_W, FONT_ATLAS_H, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, atlas);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -912,7 +1347,7 @@ void BatchRenderer::ApplyTransform(float& x, float& y, float& z)
 // Text rendering with embedded 8x8 font
 // ---------------------------------------------------------------------------
 
-void BatchRenderer::drawText(f32 x, f32 y, f32 size, const char* text)
+void BatchRenderer::DrawText(f32 x, f32 y, f32 size, const char* text)
 {
     if (!text || size <= 0.f) return;
 
@@ -963,7 +1398,7 @@ void BatchRenderer::drawText(f32 x, f32 y, f32 size, const char* text)
     End();
 }
 
-f32 BatchRenderer::textWidth(f32 size, const char* text) const
+f32 BatchRenderer::TextWidth(f32 size, const char* text) const
 {
     if (!text) return 0.f;
     u32 longest = 0, line = 0;

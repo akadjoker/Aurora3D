@@ -26,8 +26,7 @@ enum PixelFormat
     PF_DEPTH32
 };
 
-// Mirrors Ogre's FilterOptions/TextureFilterOptions: min/mag filter plus
-// whether mip levels are sampled at all.
+
 enum TextureFilter
 {
     TFO_POINT = 0,       // GL_NEAREST
@@ -56,6 +55,10 @@ public:
 
     bool loadFromMemory(int width, int height, PixelFormat format, const unsigned char* data);
     bool createDepthBuffer(int width, int height, PixelFormat depthFormat);
+
+    // Release the GL texture through the state cache. Called by the owner while
+    // the GL context is alive; the destructor never touches GL.
+    void release();
 
     void bind(unsigned int unit = 0) const;
     GLuint getHandle() const { return mTexture; }

@@ -33,6 +33,7 @@ void MeshManager::remove(const std::string& name)
     auto it = mMeshes.find(name);
     if (it != mMeshes.end())
     {
+        it->second->release();
         delete it->second;
         mMeshes.erase(it);
     }
@@ -41,7 +42,10 @@ void MeshManager::remove(const std::string& name)
 void MeshManager::removeAll()
 {
     for (auto& kv : mMeshes)
+    {
+        kv.second->release();
         delete kv.second;
+    }
     mMeshes.clear();
 }
 

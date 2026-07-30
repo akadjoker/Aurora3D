@@ -25,6 +25,13 @@ public:
         delete indexData;
     }
 
+    // Release GL buffers owned by this submesh (memory freed in destructor).
+    void release()
+    {
+        if (vertexData) vertexData->release();
+        if (indexData) indexData->release();
+    }
+
     VertexData* vertexData;
     IndexData* indexData;
     bool useSharedVertices;
@@ -35,6 +42,17 @@ class Mesh
 {
 public:
     explicit Mesh(const std::string& name) : mName(name) {}
+
+    ~Mesh()
+    {
+        for (SubMesh* s : mSubMeshes) delete s;
+    }
+
+    // Release GL objects of all submeshes (memory freed in destructor).
+    void release()
+    {
+        for (SubMesh* s : mSubMeshes) s->release();
+    }
 
     SubMesh* createSubMesh();
     const std::string& getName() const { return mName; }

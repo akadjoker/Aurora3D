@@ -16,8 +16,16 @@ GpuProgram::GpuProgram(const std::string& name, const std::string& source, Type 
 
 GpuProgram::~GpuProgram()
 {
+    // GL shader is freed via release(); the destructor only frees CPU memory.
+}
+
+void GpuProgram::release()
+{
     if (mShader)
+    {
         glDeleteShader(mShader);
+        mShader = 0;
+    }
 }
 
 bool GpuProgram::compile()
@@ -50,6 +58,7 @@ LinkedProgram* GpuProgramManager::linkProgram(GpuProgram* vertexProgram, GpuProg
     LinkedProgram* lp = new LinkedProgram();
     if (lp->link(vertexProgram, fragmentProgram))
         return lp;
+    lp->release();
     delete lp;
     return nullptr;
 }
@@ -59,6 +68,7 @@ LinkedProgram* GpuProgramManager::linkProgram(GpuProgram* vertexProgram, GpuProg
     LinkedProgram* lp = new LinkedProgram();
     if (lp->link(vertexProgram, geometryProgram, fragmentProgram))
         return lp;
+    lp->release();
     delete lp;
     return nullptr;
 }
@@ -86,6 +96,7 @@ void GpuProgramManager::remove(const std::string& name)
     auto it = mPrograms.find(name);
     if (it != mPrograms.end())
     {
+        it->second->release();
         delete it->second;
         mPrograms.erase(it);
     }
@@ -94,7 +105,10 @@ void GpuProgramManager::remove(const std::string& name)
 void GpuProgramManager::removeAll()
 {
     for (auto& kv : mPrograms)
+    {
+        kv.second->release();
         delete kv.second;
+    }
     mPrograms.clear();
 }
 
@@ -124,6 +138,20 @@ void GpuProgramParameters::setNamedConstant(const std::string& name, const float
     mFloatConstants[name].assign(m, m + count);
 }
 
+void GpuProgramParameters::setNamedAutoConstant(const std::string& name, AutoConstantType type)
+{
+    // Replace if the same uniform was already registered as an auto constant.
+    for (auto& e : mAutoConstants)
+    {
+        if (e.name == name)
+        {
+            e.type = type;
+            return;
+        }
+    }
+    mAutoConstants.push_back({name, type});
+}
+
 // ===========================================================================
 // LinkedProgram
 // ===========================================================================
@@ -135,8 +163,18 @@ LinkedProgram::LinkedProgram()
 
 LinkedProgram::~LinkedProgram()
 {
+    // GL program is freed via release(); the destructor only frees CPU memory.
+}
+
+void LinkedProgram::release()
+{
     if (mProgram)
+    {
         glDeleteProgram(mProgram);
+        mProgram = 0;
+        mLinked = false;
+        mUniforms.clear();
+    }
 }
 
 bool LinkedProgram::link(GpuProgram* vertexProgram, GpuProgram* fragmentProgram)
@@ -239,6 +277,40 @@ void LinkedProgram::bindParameters(const GpuProgramParameters& params)
         else if (v.size() == 3)  glUniform3f(loc, v[0], v[1], v[2]);
         else if (v.size() == 4)  glUniform4f(loc, v[0], v[1], v[2], v[3]);
         else if (v.size() == 16) glUniformMatrix4fv(loc, 1, GL_FALSE, v.data());
+    }
+}
+
+void LinkedProgram::bindAutoConstants(const GpuProgramParameters& params, const AutoParamSource& src)
+{
+    for (const auto& e : params.getAutoConstants())
+    {
+        auto it = mUniforms.find(e.name);
+        if (it == mUniforms.end()) continue;
+        GLint loc = it->second;
+
+        switch (e.type)
+        {
+            case ACT_WORLD_MATRIX:
+                setUniformMat4(loc, src.world); break;
+            case ACT_VIEW_MATRIX:
+                setUniformMat4(loc, src.view); break;
+            case ACT_PROJECTION_MATRIX:
+                setUniformMat4(loc, src.projection); break;
+            case ACT_WORLDVIEW_MATRIX:
+                setUniformMat4(loc, src.view * src.world); break;
+            case ACT_VIEWPROJ_MATRIX:
+                setUniformMat4(loc, src.projection * src.view); break;
+            case ACT_WORLDVIEWPROJ_MATRIX:
+                setUniformMat4(loc, src.projection * src.view * src.world); break;
+            case ACT_INVERSE_VIEW_MATRIX:
+                setUniformMat4(loc, src.view.inverted()); break;
+            case ACT_CAMERA_POSITION:
+                setUniform3f(loc, src.cameraPosition.x, src.cameraPosition.y, src.cameraPosition.z); break;
+            case ACT_TIME:
+                setUniform1f(loc, src.time); break;
+            case ACT_TEXTURE_VIEWPROJ_MATRIX:
+                setUniformMat4(loc, src.textureViewProj); break;
+        }
     }
 }
 

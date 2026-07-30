@@ -78,6 +78,12 @@ public:
     void SetTextureId(unsigned int textureId);
     void SetBlendMode(BlendMode mode);
     void SetTexcoord(float u, float v);
+    // Render-state flags for subsequent draw calls.
+    void SetDepthTest(bool enabled) { mDepthTestEnabled = enabled; }
+    void SetDepthWrite(bool enabled) { mDepthWriteEnabled = enabled; }
+    void SetBlend(bool enabled) { mBlendEnabled = enabled; }
+    void SetCullFace(bool enabled) { mCullFaceEnabled = enabled; }
+    void SetDefault3DState();
 
     // Immediate mode
     void Begin(int mode);
@@ -87,11 +93,35 @@ public:
 
     // Primitives
     void DrawLine(float x0, float y0, float x1, float y1);
+    void DrawThickLine(float x0, float y0, float x1, float y1, float thickness);
     void DrawTriangle(float x1, float y1, float x2, float y2, float x3, float y3);
     void DrawRect(float x, float y, float width, float height, bool fill = true);
     void DrawQuad(float x, float y, float width, float height);
     void DrawCircle(float cx, float cy, float radius, int segments = 32);
+    void DrawEllipse(float cx, float cy, float rx, float ry, bool fill = true, int segments = 32);
+    void DrawArc(float cx, float cy, float radius, float startDeg, float endDeg, int segments = 32);
+    void DrawRing(float cx, float cy, float rInner, float rOuter, bool fill = true, int segments = 32);
+    void DrawPolygon(float cx, float cy, int sides, float radius, float rotDeg = 0.0f, bool fill = true);
     void DrawPolyline(const float* xyPairs, int pointCount);
+
+    // 3D debug primitives — SetProjection(proj*view) before calling these.
+    // All draw in immediate line mode; no depth test (use SetColor for colour).
+    void DrawLine3D(float x0, float y0, float z0, float x1, float y1, float z1);
+
+    // Wireframe
+    void DrawWireBox(float minX, float minY, float minZ, float maxX, float maxY, float maxZ);
+    void DrawWireSphere(float cx, float cy, float cz, float radius, int segments = 24);
+    void DrawWireCylinder(float cx, float cy, float cz, float radius, float height, int segments = 24);
+    void DrawWireCapsule(float cx, float cy, float cz, float radius, float height, int segments = 24);
+
+    // Solid (flat-shaded, no normals — debug/preview use)
+    void DrawSolidBox(float minX, float minY, float minZ, float maxX, float maxY, float maxZ);
+    void DrawSolidSphere(float cx, float cy, float cz, float radius, int rings = 12, int segments = 24);
+    void DrawSolidCylinder(float cx, float cy, float cz, float radius, float height, int segments = 24);
+    void DrawSolidCapsule(float cx, float cy, float cz, float radius, float height, int rings = 8, int segments = 24);
+
+    void DrawAxis(float x, float y, float z, float size = 1.0f); // X=red Y=green Z=blue
+    void DrawWireGrid(float y, float halfSize, int cells);        // XZ grid at given Y
 
     // Textured draw
     void DrawTexture(unsigned int textureId,
@@ -105,8 +135,8 @@ public:
     void EndFrame();
 
     // Text rendering (embedded 8x8 font)
-    void drawText(float x, float y, float size, const char* text);
-    float textWidth(float size, const char* text) const;
+    void DrawText(float x, float y, float size, const char* text);
+    float TextWidth(float size, const char* text) const;
 
     // Projection
     void SetProjection(const Mat4& matrix);
@@ -138,6 +168,12 @@ private:
         int vertexCount;
         size_t vertexAlignment;
         unsigned int textureId;
+        // Render state snapshot captured at Begin() time, so ApplyDrawCalls()
+        // can swap GL state per draw call instead of once for the whole flush.
+        bool depthTest;
+        bool depthWrite;
+        bool blend;
+        bool cullFace;
     };
 
     // Internal methods
@@ -178,6 +214,10 @@ private:
     int mWindowWidth;
     int mWindowHeight;
     Mat4 mProjection;
+    bool mDepthTestEnabled;
+    bool mDepthWriteEnabled;
+    bool mBlendEnabled;
+    bool mCullFaceEnabled;
 
     // GL resources
     GLuint mVAO;

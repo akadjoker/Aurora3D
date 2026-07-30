@@ -74,10 +74,14 @@ static void GLAPIENTRY glDebugCallback(GLenum source, GLenum type, GLuint id, GL
 
 bool RenderSystem::initialize(int width, int height, bool enableGLDebug)
 {
+    // Init the state cache first so the VAO bind below is tracked by it.
+    mStateCache = &GLStateCacheManager::getSingleton();
+    mStateCache->initializeCache();
+
     // Core profile has no default vertex array object; without one bound,
     // glVertexAttribPointer/glDrawArrays are no-ops and nothing renders.
     glGenVertexArrays(1, &mVAO);
-    glBindVertexArray(mVAO);
+    mStateCache->bindGLVertexArray(mVAO);
 
     if (enableGLDebug && (GLAD_GL_KHR_debug || GLAD_GL_ARB_debug_output))
     {
@@ -86,8 +90,6 @@ bool RenderSystem::initialize(int width, int height, bool enableGLDebug)
         glDebugMessageCallback(glDebugCallback, nullptr);
     }
 
-    mStateCache = &GLStateCacheManager::getSingleton();
-    mStateCache->initializeCache();
     mStateCache->setDepthTest(true);
     mStateCache->setDepthMask(true);
     mStateCache->setCullFace(true);
@@ -100,7 +102,7 @@ bool RenderSystem::initialize(int width, int height, bool enableGLDebug)
 
 void RenderSystem::shutdown()
 {
-    for (DepthBuffer* db : mDepthBuffers) delete db;
+    for (DepthBuffer* db : mDepthBuffers) { db->release(); delete db; }
     mDepthBuffers.clear();
     for (HardwareOcclusionQuery* q : mOcclusionQueries) delete q;
     mOcclusionQueries.clear();
@@ -207,9 +209,10 @@ void RenderSystem::applyPass(Pass* pass)
     // Bind textures and set sampler uniforms
     for (const auto& tu : pass->getTextureUnits())
     {
-        if (tu.texture)
+        Texture* tex = tu.activeTexture();
+        if (tex)
         {
-            mStateCache->bindGLTexture(tu.texture->getType(), tu.unit, tu.texture->getHandle());
+            mStateCache->bindGLTexture(tex->getType(), tu.unit, tex->getHandle());
             mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation(tu.samplerName), tu.unit);
         }
     }
@@ -217,6 +220,17 @@ void RenderSystem::applyPass(Pass* pass)
     // Apply material-level parameters (uLightDir, uTime, etc.)
     mBoundProgram->bindParameters(*pass->getVertexProgramParameters());
     mBoundProgram->bindParameters(*pass->getFragmentProgramParameters());
+
+    // Fill and apply auto-constants (world/view/proj, camera, time, ...).
+    AutoParamSource src;
+    src.world = mModel;
+    src.view = mView;
+    src.projection = mProjection;
+    src.textureViewProj = mTextureViewProj;
+    src.cameraPosition = mView.inverted().getTrans();
+    src.time = mTime;
+    mBoundProgram->bindAutoConstants(*pass->getVertexProgramParameters(), src);
+    mBoundProgram->bindAutoConstants(*pass->getFragmentProgramParameters(), src);
 }
 
 void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material)
@@ -236,6 +250,10 @@ void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material)
     VertexData* vd = subMesh->vertexData;
     HardwareVertexBuffer* vb = vd->vertexBufferBinding->getBuffer(0);
     if (!vb) return;
+
+    // Ensure our VAO is bound (the 2D batch renderer uses its own VAO and
+    // may have left it bound); attributes below are set on this VAO.
+    mStateCache->bindGLVertexArray(mVAO);
 
     mStateCache->bindGLBuffer(GL_ARRAY_BUFFER, vb->getGLBuffer());
     vd->vertexDeclaration->bind(0, vb->getVertexSize(), vb);

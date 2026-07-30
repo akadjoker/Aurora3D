@@ -18,6 +18,10 @@ public:
     void bind();
     void unbind();
 
+    // Release GL objects (FBO + renderbuffers + depth texture) through the
+    // state cache. Called by the owner while the GL context is alive.
+    void release();
+
     GLuint getFBO() const { return mFBO; }
     GLuint getDepthHandle() const { return mDepthHandle; }
     Texture* getDepthTexture() const { return mDepthTexture; }

@@ -2,6 +2,7 @@
   HardwareBuffer implementation.
 **************************************************************************** */
 #include "Aurora/HardwareBuffer.h"
+#include "Aurora/GLStateCacheManager.h"
 #include <cstring>
 
 namespace Aurora
@@ -17,8 +18,16 @@ HardwareBuffer::HardwareBuffer(GLenum target, size_t sizeInBytes, Usage usage)
 
 HardwareBuffer::~HardwareBuffer()
 {
+    // GL handle is freed via release(); the destructor only frees CPU memory.
+}
+
+void HardwareBuffer::release()
+{
     if (mBufferId)
-        glDeleteBuffers(1, &mBufferId);
+    {
+        GLStateCacheManager::getSingleton().deleteGLBuffer(mTarget, mBufferId);
+        mBufferId = 0;
+    }
 }
 
 void HardwareBuffer::lock()
@@ -36,7 +45,7 @@ void HardwareBuffer::unlock()
 
 void HardwareBuffer::bind() const
 {
-    glBindBuffer(mTarget, mBufferId);
+    GLStateCacheManager::getSingleton().bindGLBuffer(mTarget, mBufferId);
 }
 
 void HardwareBuffer::uploadToGPU()
