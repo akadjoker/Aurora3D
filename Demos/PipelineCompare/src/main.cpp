@@ -10,6 +10,8 @@
   every registered light gets its own additive lighting-pass draw call. With
   more than 8 lights in the scene, switching to Forward should visibly go
   dark/flat where Deferred stayed lit - that's the point of this demo.
+
+  Keys: T = toggle pipeline, N = add light, X = remove light, 1-4 post-process.
 **************************************************************************** */
 #include "Aurora/Log.h"
 #include "Aurora/RenderSystem.h"
@@ -48,7 +50,7 @@ struct LitVertex
 };
 #pragma pack(pop)
 
-const int NUM_LIGHTS = 24; // 3x AURORA_MAX_LIGHTS - forward will only ever see the first 8
+constexpr int kInitialLights = 24; // 3x AURORA_MAX_LIGHTS - forward will only ever see the first 8
 
 Vec3 rainbow(float hue01)
 {
@@ -84,8 +86,8 @@ SubMesh* makeBox(Mesh* mesh, const Vec3& minCorner, const Vec3& maxCorner)
         {x0,y0,z1},{x0,y1,z1},{x0,y1,z0},{x0,y0,z0}, // -X
         {x0,y1,z0},{x0,y1,z1},{x1,y1,z1},{x1,y1,z0}, // +Y
         {x0,y0,z1},{x0,y0,z0},{x1,y0,z0},{x1,y0,z1}, // -Y
-        {x1,y0,z0},{x1,y1,z0},{x0,y1,z0},{x0,y0,z0}, // -Z
-        {x0,y0,z1},{x0,y1,z1},{x1,y1,z1},{x1,y0,z1}, // +Z
+        {x1,y1,z0},{x1,y0,z0},{x0,y0,z0},{x0,y1,z0}, // -Z
+        {x0,y1,z1},{x0,y0,z1},{x1,y0,z1},{x1,y1,z1}, // +Z
     };
     float nrm[6][3] = {
         { 1, 0, 0}, {-1, 0, 0},
@@ -252,15 +254,16 @@ int main(int, char**)
     }
 
     std::vector<Light*> lights;
-    for (int i = 0; i < NUM_LIGHTS; ++i)
-    {
+    auto spawnLight = [&](int index, int total) {
         Light* light = new Light(LT_POINT);
-        Vec3 c = rainbow(i / static_cast<float>(NUM_LIGHTS));
+        Vec3 c = rainbow(index / static_cast<float>(total));
         light->setDiffuseColour(c.x, c.y, c.z);
         light->setAttenuation(/*range*/500.0f, /*constant*/1.0f, /*linear*/0.01f, /*quadratic*/0.0015f);
         lights.push_back(light);
         renderSystem.addLight(light);
-    }
+    };
+    for (int i = 0; i < kInitialLights; ++i)
+        spawnLight(i, kInitialLights);
 
     Camera camera;
     camera.setPosition(Vec3(0.0f, 170.0f, 260.0f));
@@ -293,8 +296,8 @@ int main(int, char**)
     postProcess.addEffect(new ToneMapEffect());
     postProcess.addEffect(new FXAAEffect());
 
-    Log::info("PipelineCompareDemo: %d lights (Forward caps at 8), %zu boxes. T: swap pipeline, 1-4: post-process",
-        NUM_LIGHTS, boxes.size());
+    Log::info("PipelineCompareDemo: %zu lights (Forward caps at 8), %zu boxes. T: swap pipeline, N: add light, X: remove, 1-4: post-process",
+        lights.size(), boxes.size());
 
     float time = 0.0f;
     Clock::time_point last = Clock::now();
@@ -315,6 +318,18 @@ int main(int, char**)
         {
             useDeferred = !useDeferred;
             Log::info("Pipeline: %s", useDeferred ? "Deferred" : "Forward");
+        }
+        if (Input::IsKeyPressed(KEY_N))
+        {
+            spawnLight((int)lights.size(), (int)lights.size() + 1);
+            Log::info("Lights: %zu", lights.size());
+        }
+        if (Input::IsKeyPressed(KEY_X) && !lights.empty())
+        {
+            renderSystem.removeLight(lights.back());
+            delete lights.back();
+            lights.pop_back();
+            Log::info("Lights: %zu", lights.size());
         }
         if (Input::IsKeyPressed(KEY_ONE))
         {
@@ -352,9 +367,10 @@ int main(int, char**)
             sceneRTHeight = height;
         }
 
-        for (int i = 0; i < NUM_LIGHTS; ++i)
+        int nLights = (int)lights.size();
+        for (int i = 0; i < nLights; ++i)
         {
-            float phase = time * (0.25f + 0.03f * i) + i * (TwoPi / NUM_LIGHTS);
+            float phase = time * (0.25f + 0.03f * i) + i * (TwoPi / std::max(nLights, 1));
             float radius = 150.0f + 40.0f * (i % 3);
             float h = 60.0f + 25.0f * std::sin(time * 0.4f + i);
             lights[i]->setPosition(Vec3(std::cos(phase) * radius, h, std::sin(phase) * radius));
@@ -428,8 +444,8 @@ int main(int, char**)
         snprintf(line1, sizeof(line1), "FPS: %.1f   Pipeline: %s [T]", fpsDisplay, useDeferred ? "DEFERRED" : "FORWARD");
         batch.DrawText(10.0f, 10.0f, 16.0f, line1);
         char line2[128];
-        snprintf(line2, sizeof(line2), "Lights: %d (forward caps at 8)   Boxes: %zu   [1]SSAO [2]Bloom [3]FXAA [4]ToneMap",
-            NUM_LIGHTS, boxes.size());
+        snprintf(line2, sizeof(line2), "Lights: %d [N]add [X]rem (fwd caps at 8)   [1]SSAO [2]Bloom [3]FXAA [4]ToneMap",
+            (int)lights.size());
         batch.DrawText(10.0f, 30.0f, 16.0f, line2);
         batch.EndFrame();
         batch.DrawRenderBatch();
@@ -439,6 +455,7 @@ int main(int, char**)
 
     batch.Shutdown();
     if (forwardSceneRT) { forwardSceneRT->release(); delete forwardSceneRT; }
+    renderSystem.clearLights();
     for (Light* l : lights) delete l;
     MaterialManager::getSingleton().removeAll();
     MeshManager::getSingleton().removeAll();

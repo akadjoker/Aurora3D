@@ -80,10 +80,10 @@ SubMesh* makeBox(Mesh* mesh, const Vec3& minCorner, const Vec3& maxCorner)
 
     struct P { float x, y, z; };
     P pos[24] = {
-        {x1,y0,z0},{x1,y1,z0},{x1,y1,z1},{x1,y0,z1}, // +X
-        {x0,y0,z1},{x0,y1,z1},{x0,y1,z0},{x0,y0,z0}, // -X
-        {x0,y1,z0},{x0,y1,z1},{x1,y1,z1},{x1,y1,z0}, // +Y
-        {x0,y0,z1},{x0,y0,z0},{x1,y0,z0},{x1,y0,z1}, // -Y
+        {x1,y0,z0},{x1,y0,z1},{x1,y1,z1},{x1,y1,z0}, // +X
+        {x0,y0,z0},{x0,y1,z0},{x0,y1,z1},{x0,y0,z1}, // -X
+        {x0,y1,z0},{x1,y1,z0},{x1,y1,z1},{x0,y1,z1}, // +Y
+        {x0,y0,z0},{x0,y0,z1},{x1,y0,z1},{x1,y0,z0}, // -Y
         {x1,y0,z0},{x1,y1,z0},{x0,y1,z0},{x0,y0,z0}, // -Z
         {x0,y0,z1},{x0,y1,z1},{x1,y1,z1},{x1,y0,z1}, // +Z
     };

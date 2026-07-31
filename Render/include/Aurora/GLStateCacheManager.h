@@ -52,6 +52,10 @@ public:
     void setBlend(bool enabled);
     void setBlendFunc(GLenum sfactor, GLenum dfactor);
 
+    void setStencilTest(bool enabled);
+    // Directly calls glColorMask — no caching (called rarely, correctness matters more).
+    void setColorWrite(bool r, bool g, bool b, bool a);
+
     void clearStateCache();
 
 private:
@@ -74,6 +78,7 @@ private:
     bool mBlend;
     GLenum mBlendSfactor;
     GLenum mBlendDfactor;
+    bool mStencilTest;
 };
 
 } // namespace Aurora

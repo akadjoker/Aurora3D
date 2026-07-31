@@ -319,6 +319,31 @@ void RenderSystem::clearLights()
     mLights.clear();
 }
 
+void RenderSystem::setStencilTest(bool enable)
+{
+    mStateCache->setStencilTest(enable);
+}
+
+void RenderSystem::setStencilFunc(GLenum func, GLint ref, GLuint mask)
+{
+    glStencilFunc(func, ref, mask);
+}
+
+void RenderSystem::setStencilOp(GLenum face, GLenum sfail, GLenum dpfail, GLenum dppass)
+{
+    glStencilOpSeparate(face, sfail, dpfail, dppass);
+}
+
+void RenderSystem::setColorWriteEnabled(bool enabled)
+{
+    mStateCache->setColorWrite(enabled, enabled, enabled, enabled);
+}
+
+void RenderSystem::setDepthWrite(bool enabled)
+{
+    mStateCache->setDepthMask(enabled);
+}
+
 void RenderSystem::setRenderPipeline(RenderPipeline* pipeline)
 {
     if (mPipeline == pipeline) return;

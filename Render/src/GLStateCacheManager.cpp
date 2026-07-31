@@ -24,6 +24,7 @@ void GLStateCacheManager::initializeCache()
     mCullFaceMode = GL_BACK;
     mBlendSfactor = GL_ONE;
     mBlendDfactor = GL_ZERO;
+    mStencilTest = false;
     mViewport[0] = 0;
     mViewport[1] = 0;
     mViewport[2] = 0;
@@ -258,6 +259,22 @@ void GLStateCacheManager::setBlendFunc(GLenum sfactor, GLenum dfactor)
 void GLStateCacheManager::clearStateCache()
 {
     initializeCache();
+}
+
+void GLStateCacheManager::setStencilTest(bool enabled)
+{
+    if (mStencilTest != enabled)
+    {
+        mStencilTest = enabled;
+        if (enabled) glEnable(GL_STENCIL_TEST);
+        else         glDisable(GL_STENCIL_TEST);
+    }
+}
+
+void GLStateCacheManager::setColorWrite(bool r, bool g, bool b, bool a)
+{
+    glColorMask(r ? GL_TRUE : GL_FALSE, g ? GL_TRUE : GL_FALSE,
+                b ? GL_TRUE : GL_FALSE, a ? GL_TRUE : GL_FALSE);
 }
 
 } // namespace Aurora

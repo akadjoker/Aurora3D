@@ -105,6 +105,16 @@ public:
     void addLight(Light* light);
     void removeLight(Light* light);
     void clearLights();
+
+    // Stencil shadow support.
+    // setStencilState: enables/disables stencil test and sets func + two-sided ops.
+    // Pass face=GL_FRONT_AND_BACK to set the same ops for both faces, or call
+    // twice with GL_FRONT / GL_BACK for Carmack's-reverse or z-pass two-sided.
+    void setStencilTest(bool enable);
+    void setStencilFunc(GLenum func, GLint ref, GLuint mask);
+    void setStencilOp(GLenum face, GLenum sfail, GLenum dpfail, GLenum dppass);
+    void setColorWriteEnabled(bool enabled);
+    void setDepthWrite(bool enabled);
     const std::vector<Light*>& getLights() const { return mLights; }
 
     // Pipeline is a swappable strategy (forward/deferred/...); RenderSystem

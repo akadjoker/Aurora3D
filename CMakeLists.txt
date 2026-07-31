@@ -61,6 +61,7 @@ set(RENDER_SOURCES
     ${RENDER_DIR}/src/RenderQueue.cpp
     ${RENDER_DIR}/src/RenderPipeline.cpp
     ${RENDER_DIR}/src/PostProcess.cpp
+    ${RENDER_DIR}/src/ShadowVolume.cpp
     ${RENDER_DIR}/src/FileSystem.cpp
     ${RENDER_DIR}/src/ZipArchive.cpp
     ${RENDER_DIR}/src/Log.cpp
@@ -281,4 +282,49 @@ target_link_libraries(PipelineCompareDemo Aurora AuroraPlatform AuroraDemoCommon
 add_custom_command(TARGET PipelineCompareDemo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${PIPELINECOMPARE_DEMO_DIR}/shaders $<TARGET_FILE_DIR:PipelineCompareDemo>/shaders
+)
+
+# LightShaftsDemo - GPU Gems 3 god rays via radial blur from occluder mask
+set(LIGHTSHAFTS_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/LightShafts)
+add_executable(LightShaftsDemo
+    ${LIGHTSHAFTS_DEMO_DIR}/src/main.cpp
+)
+target_include_directories(LightShaftsDemo PRIVATE
+    ${PLATFORM_DIR}/src/SDL
+    ${SDL2_INCLUDE_DIRS}
+)
+target_link_libraries(LightShaftsDemo Aurora AuroraPlatform AuroraDemoCommon)
+add_custom_command(TARGET LightShaftsDemo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${LIGHTSHAFTS_DEMO_DIR}/shaders $<TARGET_FILE_DIR:LightShaftsDemo>/shaders
+)
+
+# NormalMapDemo - tangent-space normal mapping, exercises generateTangents() + TBN shader path
+set(NORMALMAP_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/NormalMap)
+add_executable(NormalMapDemo
+    ${NORMALMAP_DEMO_DIR}/src/main.cpp
+)
+target_include_directories(NormalMapDemo PRIVATE
+    ${PLATFORM_DIR}/src/SDL
+    ${SDL2_INCLUDE_DIRS}
+)
+target_link_libraries(NormalMapDemo Aurora AuroraPlatform AuroraDemoCommon)
+add_custom_command(TARGET NormalMapDemo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${NORMALMAP_DEMO_DIR}/shaders $<TARGET_FILE_DIR:NormalMapDemo>/shaders
+)
+
+# StencilShadowDemo - CPU shadow volumes + z-pass stencil algorithm
+set(STENCILSHADOW_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/StencilShadow)
+add_executable(StencilShadowDemo
+    ${STENCILSHADOW_DEMO_DIR}/src/main.cpp
+)
+target_include_directories(StencilShadowDemo PRIVATE
+    ${PLATFORM_DIR}/src/SDL
+    ${SDL2_INCLUDE_DIRS}
+)
+target_link_libraries(StencilShadowDemo Aurora AuroraPlatform AuroraDemoCommon)
+add_custom_command(TARGET StencilShadowDemo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${STENCILSHADOW_DEMO_DIR}/shaders $<TARGET_FILE_DIR:StencilShadowDemo>/shaders
 )
