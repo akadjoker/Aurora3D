@@ -3,7 +3,7 @@
 
 #include "Aurora/OpenGL.h"
 #include <string>
-#include <map>
+#include <unordered_map>
 
 namespace Aurora
 {
@@ -107,7 +107,7 @@ public:
 
 private:
     TextureManager() {}
-    std::map<std::string, Texture*> mTextures;
+    std::unordered_map<std::string, Texture*> mTextures;
 };
 
 } // namespace Aurora

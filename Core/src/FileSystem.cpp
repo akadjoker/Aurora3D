@@ -69,6 +69,19 @@ std::string FileSystem::readText(const std::string& name) const
     return std::string(reinterpret_cast<const char*>(data.data()), data.size());
 }
 
+bool FileSystem::writeBinary(const std::string& path, const ByteArray& data) const
+{
+    return writeBinaryOnDisk(path, data);
+}
+
+bool FileSystem::writeText(const std::string& path, const std::string& text) const
+{
+    // Non-owning view over the string's own bytes - writeBinaryOnDisk only
+    // reads from it, never frees or reallocates it.
+    ByteArray view(const_cast<uint8*>(reinterpret_cast<const uint8*>(text.data())), text.size(), false);
+    return writeBinaryOnDisk(path, view);
+}
+
 static FileSystem* gFileSystemInstance = 0;
 
 FileSystem& FileSystem::getSingleton()
@@ -97,6 +110,7 @@ FileSystem& FileSystem::getSingleton()
                 bool existsOnDisk(const std::string&) const override { return false; }
                 std::string resolveOnDisk(const std::string&) const override { return ""; }
                 ByteArray readBinaryOnDisk(const std::string&) const override { return ByteArray(); }
+                bool writeBinaryOnDisk(const std::string&, const ByteArray&) const override { return false; }
             };
             static DummyFileSystem dummyInstance;
             dummy = &dummyInstance;

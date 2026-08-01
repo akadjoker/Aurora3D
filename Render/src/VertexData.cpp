@@ -2,6 +2,7 @@
   VertexData implementation.
 **************************************************************************** */
 #include "Aurora/VertexData.h"
+#include "Aurora/VertexDeclaration.h"
 
 namespace Aurora
 {
@@ -15,6 +16,28 @@ HardwareVertexBuffer* VertexBufferBinding::getBuffer(unsigned short index) const
 {
     auto it = mBindings.find(index);
     return (it != mBindings.end()) ? it->second : nullptr;
+}
+
+GLuint VertexData::getVAO() const
+{
+    if (mVAO || mVaoFailed) return mVAO;
+
+    HardwareVertexBuffer* vb = vertexBufferBinding->getBuffer(0);
+    if (!vb) { mVaoFailed = true; return 0; }
+
+    glGenVertexArrays(1, &mVAO);
+    glBindVertexArray(mVAO);
+
+    // Record VBO + attribute setup into the VAO. This is identical to what
+    // renderSubMeshWithPass used to do every draw call — now done once.
+    vb->bind();
+    vertexDeclaration->bind(0, vb->getVertexSize(), vb);
+
+    // Unbind the VAO so nobody accidentally modifies it before the next
+    // renderSubMeshWithPass binds it to draw.
+    glBindVertexArray(0);
+
+    return mVAO;
 }
 
 } // namespace Aurora

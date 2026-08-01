@@ -106,4 +106,24 @@ ByteArray SDLFileSystem::readBinaryOnDisk(const std::string& name) const
     return data;
 }
 
+bool SDLFileSystem::writeBinaryOnDisk(const std::string& path, const ByteArray& data) const
+{
+    SDL_RWops* rw = SDL_RWFromFile(path.c_str(), "wb");
+    if (!rw)
+    {
+        Log::error("SDLFileSystem: failed to open %s for writing", path.c_str());
+        return false;
+    }
+
+    size_t written = data.size() > 0 ? SDL_RWwrite(rw, data.data(), 1, data.size()) : 0;
+    SDL_RWclose(rw);
+
+    if (written != data.size())
+    {
+        Log::error("SDLFileSystem: short write on %s", path.c_str());
+        return false;
+    }
+    return true;
+}
+
 } // namespace Aurora

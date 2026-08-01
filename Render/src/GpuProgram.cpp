@@ -3,6 +3,7 @@
 **************************************************************************** */
 #include "Aurora/GpuProgram.h"
 #include "Aurora/Log.h"
+#include "Aurora/FileSystem.h"
 #include <vector>
 #include <cstring>
 
@@ -85,9 +86,17 @@ bool GpuProgram::compile()
 
 LinkedProgram* GpuProgramManager::linkProgram(GpuProgram* vertexProgram, GpuProgram* fragmentProgram)
 {
+    std::string key = vertexProgram->getName() + "|" + fragmentProgram->getName();
+    auto it = mLinkedPrograms.find(key);
+    if (it != mLinkedPrograms.end())
+        return it->second;
+
     LinkedProgram* lp = new LinkedProgram();
     if (lp->link(vertexProgram, fragmentProgram))
+    {
+        mLinkedPrograms[key] = lp;
         return lp;
+    }
     lp->release();
     delete lp;
     return nullptr;
@@ -95,9 +104,17 @@ LinkedProgram* GpuProgramManager::linkProgram(GpuProgram* vertexProgram, GpuProg
 
 LinkedProgram* GpuProgramManager::linkProgram(GpuProgram* vertexProgram, GpuProgram* geometryProgram, GpuProgram* fragmentProgram)
 {
+    std::string key = vertexProgram->getName() + "|" + geometryProgram->getName() + "|" + fragmentProgram->getName();
+    auto it = mLinkedPrograms.find(key);
+    if (it != mLinkedPrograms.end())
+        return it->second;
+
     LinkedProgram* lp = new LinkedProgram();
     if (lp->link(vertexProgram, geometryProgram, fragmentProgram))
+    {
+        mLinkedPrograms[key] = lp;
         return lp;
+    }
     lp->release();
     delete lp;
     return nullptr;
@@ -113,6 +130,22 @@ GpuProgram* GpuProgramManager::createProgram(const std::string& name, const std:
     }
     delete p;
     return nullptr;
+}
+
+GpuProgram* GpuProgramManager::createProgramFromFile(const std::string& name, const std::string& path, GpuProgram::Type type)
+{
+    GpuProgram* existing = getByName(name);
+    if (existing) return existing;
+
+    std::string source = FileSystem::getSingleton().readText(path);
+    if (source.empty())
+    {
+        Log::error("GpuProgramManager: failed to read shader source '%s' for program '%s'", path.c_str(), name.c_str());
+        return nullptr;
+    }
+    GpuProgram* p = createProgram(name, source, type);
+    if (p) p->setSourcePath(path);
+    return p;
 }
 
 GpuProgram* GpuProgramManager::getByName(const std::string& name) const
@@ -134,6 +167,13 @@ void GpuProgramManager::remove(const std::string& name)
 
 void GpuProgramManager::removeAll()
 {
+    for (auto& kv : mLinkedPrograms)
+    {
+        kv.second->release();
+        delete kv.second;
+    }
+    mLinkedPrograms.clear();
+
     for (auto& kv : mPrograms)
     {
         kv.second->release();

@@ -9,9 +9,12 @@
 namespace Aurora
 {
 
+unsigned int Material::sNextId = 0;
+
 Pass::Pass()
     : mVertexProgram(nullptr), mFragmentProgram(nullptr), mLinkedProgram(nullptr), mProgramLinkFailed(false),
-      mDepthWrite(true), mDepthCheck(true), mCullMode(CULL_ANTICLOCKWISE),
+      mDepthWrite(true), mDepthCheck(true), mDepthFunc(CMPF_LESS),
+      mPolygonOffset(false), mPolygonOffsetFactor(0.0f), mPolygonOffsetUnits(0.0f), mCullMode(CULL_ANTICLOCKWISE),
       mBlendEnabled(false), mBlendSrc(SBF_ONE), mBlendDst(SBF_ZERO)
 {
 }
@@ -82,6 +85,65 @@ Pass* Technique::createPass()
     Pass* p = new Pass();
     mPasses.push_back(p);
     return p;
+}
+
+// ---------------------------------------------------------------------------
+// Clone support
+// ---------------------------------------------------------------------------
+
+Pass* Pass::clone() const
+{
+    Pass* p = new Pass();
+    p->mVertexProgramName = mVertexProgramName;
+    p->mFragmentProgramName = mFragmentProgramName;
+    // mVertexProgram / mFragmentProgram / mLinkedProgram are intentionally left
+    // null — they carry no ownership and will be re-resolved from the program
+    // names by createGpuProgram() on first render, exactly like a fresh pass.
+    p->mTextureUnits = mTextureUnits;
+    p->mDepthWrite = mDepthWrite;
+    p->mDepthCheck = mDepthCheck;
+    p->mDepthFunc = mDepthFunc;
+    p->mPolygonOffset = mPolygonOffset;
+    p->mPolygonOffsetFactor = mPolygonOffsetFactor;
+    p->mPolygonOffsetUnits = mPolygonOffsetUnits;
+    p->mCullMode = mCullMode;
+    p->mBlendEnabled = mBlendEnabled;
+    p->mBlendSrc = mBlendSrc;
+    p->mBlendDst = mBlendDst;
+    p->mVSParams = mVSParams;
+    p->mFSParams = mFSParams;
+    p->mSupportsInstancing = mSupportsInstancing;
+    return p;
+}
+
+Technique* Technique::clone() const
+{
+    Technique* t = new Technique();
+    for (Pass* p : mPasses)
+        t->mPasses.push_back(p->clone());
+    return t;
+}
+
+Material* Material::clone(const std::string& newName) const
+{
+    Material* m = new Material(newName);
+    if (mTechnique)
+        m->mTechnique = mTechnique->clone();
+    m->mFlags = mFlags;
+    return m;
+}
+
+Material* MaterialManager::clone(const std::string& srcName, const std::string& newName)
+{
+    Material* src = getByName(srcName);
+    if (!src)
+    {
+        Log::error("MaterialManager::clone - source '%s' not found", srcName.c_str());
+        return nullptr;
+    }
+    Material* m = src->clone(newName);
+    mMaterials[newName] = m;
+    return m;
 }
 
 Material* MaterialManager::create(const std::string& name)

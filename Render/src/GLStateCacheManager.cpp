@@ -6,6 +6,20 @@ namespace Aurora
 
 void GLStateCacheManager::initializeCache()
 {
+    // Idempotent: this is a process-wide singleton, and more than one
+    // subsystem (RenderSystem, BatchRenderer, ...) may share the same GL
+    // context and each try to initialize it. Only the first caller should
+    // reset the bookkeeping - a second reset would forget every real state
+    // change made since (e.g. RenderSystem::initialize()'s own
+    // setDepthTest(true)/setCullFace(true)), silently desyncing the cache
+    // from the real GL state: a later request for whatever value the cache
+    // now (wrongly) believes is already current gets skipped instead of
+    // issuing the real glEnable/glDisable/glBindTexture/... call.
+    if (mInitialized) return;
+    mInitialized = true;
+
+    mProgramSwitches = 0;
+    mTextureSwitches = 0;
     mBoundVertexArray = 0;
     mBoundProgram = 0;
     mBoundBuffers.clear();
@@ -20,6 +34,10 @@ void GLStateCacheManager::initializeCache()
     mBlend = false;
     mDepthTest = false;
     mDepthMask = true;
+    mDepthFunc = GL_LESS; // real GL context default
+    mPolygonOffset = false;
+    mPolygonOffsetFactor = 0.0f;
+    mPolygonOffsetUnits = 0.0f;
     mCullFace = false;
     mCullFaceMode = GL_BACK;
     mBlendSfactor = GL_ONE;
@@ -74,6 +92,7 @@ void GLStateCacheManager::useGLProgram(GLuint program)
     {
         mBoundProgram = program;
         glUseProgram(program);
+        ++mProgramSwitches;
     }
 }
 
@@ -85,6 +104,7 @@ void GLStateCacheManager::bindGLTexture(GLenum target, GLuint unit, GLuint textu
         unitMap[target] = texture;
         glActiveTexture(GL_TEXTURE0 + unit);
         glBindTexture(target, texture);
+        ++mTextureSwitches;
     }
 }
 
@@ -214,6 +234,31 @@ void GLStateCacheManager::setDepthTest(bool enabled)
         mDepthTest = enabled;
         if (enabled) glEnable(GL_DEPTH_TEST);
         else glDisable(GL_DEPTH_TEST);
+    }
+}
+
+void GLStateCacheManager::setDepthFunc(GLenum func)
+{
+    if (mDepthFunc != func)
+    {
+        mDepthFunc = func;
+        glDepthFunc(func);
+    }
+}
+
+void GLStateCacheManager::setPolygonOffset(bool enabled, float factor, float units)
+{
+    if (mPolygonOffset != enabled)
+    {
+        mPolygonOffset = enabled;
+        if (enabled) glEnable(GL_POLYGON_OFFSET_FILL);
+        else glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+    if (enabled && (mPolygonOffsetFactor != factor || mPolygonOffsetUnits != units))
+    {
+        mPolygonOffsetFactor = factor;
+        mPolygonOffsetUnits = units;
+        glPolygonOffset(factor, units);
     }
 }
 

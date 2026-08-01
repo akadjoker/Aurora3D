@@ -184,7 +184,7 @@ int main(int, char**)
 
         // Grid XZ
         batch.SetColor((unsigned char)55, (unsigned char)55, (unsigned char)65, (unsigned char)255);
-        batch.DrawWireGrid(0.f, 20.f, 20);
+        batch.DrawWireGrid(0.f, 20, 2.0f);
 
         // Axes at origin
         batch.DrawAxis(0.f, 0.f, 0.f, 2.f);

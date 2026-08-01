@@ -1,0 +1,61 @@
+{
+  "cast_shadows": true,
+  "name": "OgreSkinMat",
+  "passes": [
+    {
+      "cull_mode": "none",
+      "depth_check": true,
+      "depth_func": "less",
+      "depth_write": true,
+      "fragment_auto_constants": [
+        {
+          "name": "uLightCount",
+          "type": "light_count"
+        },
+        {
+          "index": 0,
+          "name": "uLightPos",
+          "type": "light_position"
+        },
+        {
+          "index": 0,
+          "name": "uLightColor",
+          "type": "light_diffuse_colour"
+        }
+      ],
+      "fragment_constants": {},
+      "fragment_program": {
+        "file": "shaders/tex.frag",
+        "name": "tex_fs"
+      },
+      "instancing": false,
+      "textures": [
+        {
+          "file": "textures/GreenSkin.jpg",
+          "sampler": "uColorTex",
+          "unit": 0
+        }
+      ],
+      "vertex_auto_constants": [
+        {
+          "name": "uModel",
+          "type": "world_matrix"
+        },
+        {
+          "name": "uView",
+          "type": "view_matrix"
+        },
+        {
+          "name": "uProj",
+          "type": "projection_matrix"
+        }
+      ],
+      "vertex_constants": {},
+      "vertex_program": {
+        "file": "shaders/tex.vert",
+        "name": "tex_vs"
+      }
+    }
+  ],
+  "receive_shadows": true
+}

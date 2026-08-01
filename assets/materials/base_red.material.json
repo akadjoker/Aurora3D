@@ -1,0 +1,27 @@
+{
+  "name": "BaseRedMat",
+  "cast_shadows": true,
+  "receive_shadows": true,
+  "passes": [
+    {
+      "vertex_program": { "name": "basic_vs", "file": "shaders/basic.vert" },
+      "fragment_program": { "name": "basic_fs", "file": "shaders/basic.frag" },
+      "depth_write": true,
+      "depth_check": true,
+      "cull_mode": "none",
+      "vertex_auto_constants": [
+        { "name": "uModel", "type": "world_matrix" },
+        { "name": "uView", "type": "view_matrix" },
+        { "name": "uProj", "type": "projection_matrix" }
+      ],
+      "fragment_auto_constants": [
+        { "name": "uLightCount", "type": "light_count" },
+        { "name": "uLightPos", "type": "light_position", "index": 0 },
+        { "name": "uLightColor", "type": "light_diffuse_colour", "index": 0 }
+      ],
+      "fragment_constants": {
+        "uColor": [0.80, 0.25, 0.20]
+      }
+    }
+  ]
+}

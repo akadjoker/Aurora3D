@@ -1,10 +1,4 @@
-/** ****************************************************************************
-  Aurora RenderQueue - collects renderables for a frame and separates them
-  into opaque (any order) and transparent (sorted back-to-front) buckets,
-  mirroring Ogre's RENDER_QUEUE_MAIN / _TRANSPARENT split. Filled by whoever
-  walks the scene (today: demo code directly; later: SceneManager) and
-  consumed by a RenderPipeline.
-**************************************************************************** */
+
 #ifndef __Aurora_RenderQueue_H__
 #define __Aurora_RenderQueue_H__
 
@@ -33,6 +27,12 @@ public:
     // Sorts the transparent bucket back-to-front relative to camPos. Call
     // once per frame, after all adds and before handing off to a pipeline.
     void sortTransparent(const Vec3& camPos);
+
+    // Sorts the opaque bucket by material ID so that items sharing the same
+    // material (and therefore the same shader / state) are grouped together,
+    // minimizing program and state switches in the pipeline.  Off by default
+    // because GLStateCacheManager already skips redundant GL calls.
+    void sortOpaque();
 
     void clear();
 

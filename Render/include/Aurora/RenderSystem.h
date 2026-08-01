@@ -2,14 +2,17 @@
   OpenGL 3.3 render system. Knows nothing about windows or platform - a
   current GL context must already exist (see Aurora::Platform::PlatformWindow).
   Uses Aurora-style low-level objects: GpuProgram, Texture, Material, Pass,
-  HardwareOcclusionQuery, DepthBuffer, GLStateCacheManager.
+  HardwareOcclusionQuery, DepthBuffer.
+  No OpenGL types in this public API (see Material.h's CompareFunction /
+  StencilOperation / StencilFace) - GLStateCacheManager is an implementation
+  detail RenderSystem owns and callers never see or need.
 **************************************************************************** */
 #ifndef __RenderSystem_H__
 #define __RenderSystem_H__
 
-#include "Aurora/OpenGL.h"
 #include "Aurora/Math.h"
 #include "Aurora/GpuProgram.h"
+#include "Aurora/Material.h"
 #include <string>
 #include <vector>
 
@@ -19,8 +22,6 @@ namespace Aurora
 
 class Mesh;
 class SubMesh;
-class Material;
-class Pass;
 class HardwareVertexBuffer;
 class DepthBuffer;
 class HardwareOcclusionQuery;
@@ -107,14 +108,28 @@ public:
     void clearLights();
 
     // Stencil shadow support.
-    // setStencilState: enables/disables stencil test and sets func + two-sided ops.
-    // Pass face=GL_FRONT_AND_BACK to set the same ops for both faces, or call
-    // twice with GL_FRONT / GL_BACK for Carmack's-reverse or z-pass two-sided.
+    // setStencilFunc/setStencilOp: pass face=SF_FRONT_AND_BACK to set the same
+    // ops for both faces, or call twice with SF_FRONT / SF_BACK for
+    // Carmack's-reverse or z-pass two-sided counting.
     void setStencilTest(bool enable);
-    void setStencilFunc(GLenum func, GLint ref, GLuint mask);
-    void setStencilOp(GLenum face, GLenum sfail, GLenum dpfail, GLenum dppass);
+    void setStencilFunc(CompareFunction func, int ref, unsigned int mask);
+    void setStencilOp(StencilFace face, StencilOperation sfail, StencilOperation dpfail, StencilOperation dppass);
     void setColorWriteEnabled(bool enabled);
     void setDepthWrite(bool enabled);
+
+    // The rest of a Pass's cached state, exposed directly for callers that
+    // want to draw outside the normal material pipeline (e.g. a debug
+    // overlay via renderSubMesh()) without reaching past RenderSystem for it.
+    void setDepthCheck(bool enabled);
+    void setDepthFunc(CompareFunction func);
+    void setCullingMode(CullMode mode);
+    // See Pass::setDepthBias() - biases depth values toward (positive) or
+    // away from (negative) the camera to win/lose ties against geometry
+    // already in the depth buffer at the same position.
+    void setPolygonOffset(bool enabled, float factor = 0.0f, float units = 0.0f);
+    void setBlend(bool enabled);
+    void setBlendFunc(SceneBlendFactor src, SceneBlendFactor dst);
+
     const std::vector<Light*>& getLights() const { return mLights; }
 
     // Pipeline is a swappable strategy (forward/deferred/...); RenderSystem
@@ -141,12 +156,25 @@ public:
     const Mat4& getProjection() const { return mProjection; }
     const Mat4& getView() const { return mView; }
 
-    GLStateCacheManager* getStateCacheManager() const { return mStateCache; }
+    // Lightweight per-frame counters for a stats HUD. drawCalls counts
+    // actual glDraw*() calls (renderSubMesh/renderSubMeshInstanced);
+    // programSwitches/textureSwitches come straight from the state cache
+    // (real GL switches, not every bind request). Call resetFrameStats()
+    // once per frame, typically right after clear().
+    struct FrameStats
+    {
+        size_t drawCalls = 0;
+        size_t programSwitches = 0;
+        size_t textureSwitches = 0;
+    };
+    void resetFrameStats();
+    FrameStats getFrameStats() const;
 
 private:
     int mWidth, mHeight;
     GLStateCacheManager* mStateCache;
     GLuint mVAO;
+    size_t mDrawCalls = 0;
 
     Mat4 mProjection, mView, mModel;
     Mat4 mTextureViewProj;
@@ -154,6 +182,18 @@ private:
     LinkedProgram* mBoundProgram;
     float mClearDepth = 1.0f;
     int mClearStencil = 0;
+
+    // Camera uniform dedup: uProj/uView are the same for every object in a
+    // frame, so we upload them once per (program, cameraVersion) pair instead
+    // of once per draw call.  mCameraUniformVersion increments whenever
+    // setProjection/setView changes the matrices; mCameraUniformProgram /
+    // mCameraUniformUploadedVersion track what was last uploaded to the
+    // currently bound program.
+    unsigned int mCameraUniformVersion = 0;
+    unsigned int mCameraUniformUploadedVersion = 0;
+    GLuint mCameraUniformProgram = 0;
+
+    void uploadCameraUniforms();
 
     std::vector<DepthBuffer*> mDepthBuffers;
     std::vector<HardwareOcclusionQuery*> mOcclusionQueries;

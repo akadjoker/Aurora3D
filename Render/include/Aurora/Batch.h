@@ -121,7 +121,10 @@ public:
     void DrawSolidCapsule(float cx, float cy, float cz, float radius, float height, int rings = 8, int segments = 24);
 
     void DrawAxis(float x, float y, float z, float size = 1.0f); // X=red Y=green Z=blue
-    void DrawWireGrid(float y, float halfSize, int cells);        // XZ grid at given Y
+    // XZ grid at given Y - `slices` lines each `spacing` apart, centered on
+    // the origin. If axes, the two lines crossing the origin are colored
+    // (red along Z, green along X) instead of the default grey.
+    void DrawWireGrid(float y, int slices, float spacing, bool axes = true);
 
     // Textured draw
     void DrawTexture(unsigned int textureId,

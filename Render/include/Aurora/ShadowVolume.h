@@ -1,21 +1,4 @@
-/** ****************************************************************************
-  ShadowEdgeList - builds a silhouette edge list from a SubMesh and generates
-  Ogre-style GPU-extruded shadow volume geometry for z-fail stencil shadows.
 
-  The output uses Vec4 vertices: xyz = model-space position, w = 1.0 (keep the
-  vertex as-is) or 0.0 (GPU vertex shader extrudes it to infinity).
-
-  The GPU vertex shader (sv.vert) performs:
-      vec4 shadowPos = vec4(mix(pos - lightPos, pos, keep), keep);
-      gl_Position = uProj * uView * uModel * shadowPos;
-  When w=1 this is a normal projected point.  When w=0 it is a homogeneous
-  direction that projects to the far plane (infinite extrusion).
-
-  buildVolumeGPU() returns a CLOSED shadow volume suitable for z-fail:
-    - Side walls  : silhouette-edge quads   (w=1 near, w=0 far)
-    - Light cap   : original lit triangles  (w=1) closes the near end
-    - Dark cap    : lit triangles extruded  (w=0, reversed winding) closes the far end
-**************************************************************************** */
 #pragma once
 #include "Aurora/Math.h"
 #include <vector>
@@ -36,11 +19,23 @@ public:
     int buildVolume(const Vec3& lightModelSpace, float extrudeDistance,
                     std::vector<Vec3>& outVerts);
 
-    // Ogre-style: GPU-extruded, closed volume (side walls + light cap + dark cap).
-    // Output is Vec4: xyz=pos in model space, w=1.0 keep / w=0.0 extrude.
-    // Use with sv.vert which handles the infinite extrusion on the GPU.
+    // GPU-extruded volume. Output is Vec4: xyz=pos in model space,
+    // w=1.0 keep / w=0.0 extrude. Use with sv.vert, which turns w=0 into a
+    // homogeneous direction so the GPU extrudes it to infinity.
+    //
+    // zfail=true  -> closed volume (side walls + light cap + dark cap), the
+    //                only variant that stays correct when the camera is
+    //                inside the volume, but its light cap is coplanar with
+    //                the caster's own surface.
+    // zfail=false -> side walls only (z-pass). No caps means nothing is
+    //                coplanar with the caster, so the caster can't be
+    //                mis-flagged as shadowing itself - but the count is wrong
+    //                if the near plane cuts into the volume.
+    // Irrlicht keeps both for the same reason (CShadowVolumeSceneNode's
+    // UseZFailMethod); pick per-frame based on whether the camera is inside.
     int buildVolumeGPU(const Vec3& lightModelSpace,
-                       std::vector<Vec4>& outVerts);
+                       std::vector<Vec4>& outVerts,
+                       bool zfail = true);
 
 private:
     struct Edge

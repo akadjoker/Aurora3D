@@ -2,6 +2,7 @@
   RenderQueue implementation.
 **************************************************************************** */
 #include "Aurora/RenderQueue.h"
+#include "Aurora/Material.h"
 #include <algorithm>
 
 namespace Aurora
@@ -25,6 +26,15 @@ void RenderQueue::sortTransparent(const Vec3& camPos)
             float da = (a.worldMatrix.getTrans() - camPos).length_squared();
             float db = (b.worldMatrix.getTrans() - camPos).length_squared();
             return da > db; // back-to-front: farthest first
+        });
+}
+
+void RenderQueue::sortOpaque()
+{
+    std::sort(mOpaque.begin(), mOpaque.end(),
+        [](const RenderQueueItem& a, const RenderQueueItem& b)
+        {
+            return a.material->getId() < b.material->getId();
         });
 }
 

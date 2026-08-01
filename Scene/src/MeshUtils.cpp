@@ -1,12 +1,17 @@
 /** ****************************************************************************
   MeshManager mesh-authoring utilities implementation (normals, tangents,
-  permanent vertex transforms). See Mesh.h for the API doc comments.
+  permanent vertex transforms). See MeshManager.h for the API doc comments.
 **************************************************************************** */
-#include "Aurora/Mesh.h"
+#include "Aurora/Scene/MeshManager.h"
+#include "Aurora/HardwareBuffer.h"
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
 namespace Aurora
+{
+namespace Scene
 {
 
 namespace
@@ -245,4 +250,73 @@ bool MeshManager::transform(Mesh* mesh, const Mat4& m)
     return ok;
 }
 
+bool MeshManager::invertFaces(SubMesh* subMesh)
+{
+    if (!subMesh || !subMesh->vertexData || !subMesh->indexData || !subMesh->indexData->indexBuffer)
+        return false;
+
+    VertexData* vd = subMesh->vertexData;
+
+    const VertexElement* normElem = nullptr; HardwareVertexBuffer* normBuf = nullptr;
+    if (findElement(vd, VES_NORMAL, 0, normElem, normBuf))
+    {
+        normBuf->lock();
+        unsigned char* base = static_cast<unsigned char*>(normBuf->getDataPtr());
+        size_t vsize = normBuf->getVertexSize();
+        for (size_t i = 0; i < vd->vertexCount; ++i)
+        {
+            unsigned char* v = base + (vd->vertexStart + i) * vsize + normElem->offset;
+            float n[3];
+            std::memcpy(n, v, sizeof(float) * 3);
+            n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2];
+            std::memcpy(v, n, sizeof(float) * 3);
+        }
+        normBuf->unlock();
+    }
+
+    // Tangent handedness (w) is unaffected - only the tangent direction flips.
+    const VertexElement* tanElem = nullptr; HardwareVertexBuffer* tanBuf = nullptr;
+    if (findElement(vd, VES_TANGENT, 0, tanElem, tanBuf))
+    {
+        tanBuf->lock();
+        unsigned char* base = static_cast<unsigned char*>(tanBuf->getDataPtr());
+        size_t vsize = tanBuf->getVertexSize();
+        for (size_t i = 0; i < vd->vertexCount; ++i)
+        {
+            unsigned char* v = base + (vd->vertexStart + i) * vsize + tanElem->offset;
+            float t[3];
+            std::memcpy(t, v, sizeof(float) * 3);
+            t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2];
+            std::memcpy(v, t, sizeof(float) * 3);
+        }
+        tanBuf->unlock();
+    }
+
+    // Reverse winding: swap the last two indices of every triangle.
+    HardwareIndexBuffer* ib = subMesh->indexData->indexBuffer;
+    size_t count = subMesh->indexData->indexCount;
+    ib->lock();
+    if (ib->getType() == HardwareIndexBuffer::IT_16BIT)
+    {
+        uint16_t* idx = static_cast<uint16_t*>(ib->getDataPtr());
+        for (size_t i = 0; i + 2 < count; i += 3) std::swap(idx[i + 1], idx[i + 2]);
+    }
+    else
+    {
+        uint32_t* idx = static_cast<uint32_t*>(ib->getDataPtr());
+        for (size_t i = 0; i + 2 < count; i += 3) std::swap(idx[i + 1], idx[i + 2]);
+    }
+    ib->unlock();
+    return true;
+}
+
+bool MeshManager::invertFaces(Mesh* mesh)
+{
+    if (!mesh) return false;
+    bool ok = true;
+    for (SubMesh* s : mesh->getSubMeshes()) ok = invertFaces(s) && ok;
+    return ok;
+}
+
+} // namespace Scene
 } // namespace Aurora

@@ -1,0 +1,627 @@
+#include "Aurora/Scene/Scene.h"
+#include "Aurora/RenderSystem.h"
+#include "Aurora/Mesh.h"
+#include "Aurora/Material.h"
+#include "Aurora/HardwareBuffer.h"
+#include "Aurora/Light.h"
+#include "Aurora/Batch.h"
+#include <algorithm>
+#include <cstring>
+
+namespace Aurora
+{
+    namespace Scene
+    {
+
+        Scene::Scene() {}
+
+        Scene::~Scene()
+        {
+            for (GameObject *go : mGameObjects)
+                delete go;
+            delete mShadowVolumeMesh; // owns mShadowVolumeSubMesh, which owns mShadowVolumeBuffer
+        }
+
+        GameObject *Scene::create(const std::string &name, GameObject *parent)
+        {
+            GameObject *go = new GameObject(name);
+            if (parent)
+                parent->addChild(go);
+            else
+                mGameObjects.push_back(go);
+            return go;
+        }
+
+        void Scene::destroy(GameObject *go)
+        {
+            if (!go || go->isPendingDestroy())
+                return;
+            go->destroy();
+            mPendingRemove.push_back(go);
+        }
+
+        void Scene::applyPendingRemoves()
+        {
+            for (GameObject *go : mPendingRemove)
+            {
+                // If an ancestor is also pending-destroy, it will delete this whole
+                // subtree (GameObject's destructor owns and deletes its children)
+                // when we process that ancestor's own entry below. Processing this
+                // one too would delete already-freed memory.
+                bool ancestorPending = false;
+                for (GameObject *p = go->getParent(); p; p = p->getParent())
+                {
+                    if (p->isPendingDestroy())
+                    {
+                        ancestorPending = true;
+                        break;
+                    }
+                }
+                if (ancestorPending)
+                    continue;
+
+                if (GameObject *parent = go->getParent())
+                {
+                    parent->removeChild(go);
+                }
+                else
+                {
+                    auto it = std::find(mGameObjects.begin(), mGameObjects.end(), go);
+                    if (it != mGameObjects.end())
+                    {
+                        *it = mGameObjects.back(); // swap-and-pop: avoids shifting every element after it, unlike erase()
+                        mGameObjects.pop_back();
+                    }
+                }
+                delete go;
+            }
+            mPendingRemove.clear();
+        }
+
+        GameObject *Scene::findByName(const std::string &name) const
+        {
+            for (GameObject *go : mGameObjects)
+                if (GameObject *found = findByNameRecursive(go, name))
+                    return found;
+            return nullptr;
+        }
+
+        GameObject *Scene::findByNameRecursive(GameObject *go, const std::string &name)
+        {
+            if (go->getName() == name)
+                return go;
+            for (GameObject *child : go->getChildren())
+                if (GameObject *found = findByNameRecursive(child, name))
+                    return found;
+            return nullptr;
+        }
+
+        GameObject *Scene::findByTag(const std::string &tag) const
+        {
+            for (GameObject *go : mGameObjects)
+                if (GameObject *found = findByTagRecursive(go, tag))
+                    return found;
+            return nullptr;
+        }
+
+        GameObject *Scene::findByTagRecursive(GameObject *go, const std::string &tag)
+        {
+            if (go->getTag() == tag)
+                return go;
+            for (GameObject *child : go->getChildren())
+                if (GameObject *found = findByTagRecursive(child, tag))
+                    return found;
+            return nullptr;
+        }
+
+        std::vector<GameObject *> Scene::findAllByTag(const std::string &tag) const
+        {
+            std::vector<GameObject *> out;
+            for (GameObject *go : mGameObjects)
+                findAllByTagRecursive(go, tag, out);
+            return out;
+        }
+
+        void Scene::findAllByTagRecursive(GameObject *go, const std::string &tag, std::vector<GameObject *> &out)
+        {
+            if (go->getTag() == tag)
+                out.push_back(go);
+            for (GameObject *child : go->getChildren())
+                findAllByTagRecursive(child, tag, out);
+        }
+
+        void Scene::update(float dt)
+        {
+            applyPendingRemoves();
+            for (GameObject *go : mGameObjects)
+                go->update(dt);
+        }
+
+        int Scene::render(RenderSystem &rs, float aspect, int *outTotal)
+        {
+            applyPendingRemoves();
+            rs.clearLights();
+
+            int drawn = 0, total = 0;
+            if (mActiveCamera)
+            {
+                rs.setProjection(mActiveCamera->getProjectionMatrix(aspect));
+                rs.setView(mActiveCamera->getViewMatrix());
+
+                Frustum frustum = mActiveCamera->getFrustum(aspect);
+                mRenderQueue.clear();
+
+                if (mUseOctree && !mOctree.empty())
+                {
+                    // The octree only indexes GameObjects with bounds set, so
+                    // lights (which have none) still need their own walk.
+                    for (GameObject *go : mGameObjects)
+                        collectLightsRecursive(go, rs);
+
+                    std::vector<SceneOctreeEntry> hits;
+                    mOctree.queryFrustum(frustum, hits);
+                    total = (int)hits.size();
+                    for (const SceneOctreeEntry &e : hits)
+                    {
+                        // The object may have been deactivated/marked for destroy
+                        // since the last rebuildOctree() (the octree itself doesn't
+                        // track that - see its class comment). It's still a live
+                        // pointer either way since a truly deleted GameObject means
+                        // the caller skipped rebuildOctree() after destroy(), which
+                        // is a documented misuse, not something to guard against
+                        // here.
+                        if (!e.object->isActive() || e.object->isPendingDestroy())
+                            continue;
+
+                        // The octree's node-level test is coarse (loose bounds);
+                        // still check the entry's own precise box before drawing.
+                        if (frustum.ContainsBox(e.worldBounds))
+                            queueEntry(e.object, drawn);
+                    }
+                }
+                else
+                {
+                    // One walk instead of two: collects lights and queues
+                    // visible MeshRenderers together.
+                    for (GameObject *go : mGameObjects)
+                        collectAndQueueRecursive(go, rs, frustum, drawn, total);
+                }
+
+                mRenderQueue.sortTransparent(mActiveCamera->getOwner()->getWorldPosition());
+                if (mSortOpaque)
+                    mRenderQueue.sortOpaque();
+                rs.renderQueue(mRenderQueue);
+
+                for (GameObject *go : mGameObjects)
+                    renderBatchesRecursive(go, rs, frustum, drawn, total);
+            }
+            else
+            {
+                // No camera to cull/queue against, but lights should still
+                // stay current (e.g. a DeferredPipeline light pass reading
+                // rs.getLights() outside this call).
+                for (GameObject *go : mGameObjects)
+                    collectLightsRecursive(go, rs);
+            }
+            if (outTotal)
+                *outTotal = total;
+            return drawn;
+        }
+
+        void Scene::collectLightsRecursive(GameObject *go, RenderSystem &rs)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            LightComponent *lc = go->getComponent<LightComponent>();
+            if (lc && lc->isActive())
+            {
+                Light &light = lc->getLight();
+                light.setPosition(go->getWorldPosition());
+                light.setDirection(go->getForward());
+                rs.addLight(&light);
+            }
+
+            for (GameObject *child : go->getChildren())
+                collectLightsRecursive(child, rs);
+        }
+
+        void Scene::collectShadowLightsRecursive(GameObject *go, std::vector<Light *> &outLights)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            LightComponent *lc = go->getComponent<LightComponent>();
+            if (lc && lc->isActive())
+            {
+                Light &light = lc->getLight();
+                light.setPosition(go->getWorldPosition());
+                light.setDirection(go->getForward());
+                outLights.push_back(&light);
+            }
+
+            for (GameObject *child : go->getChildren())
+                collectShadowLightsRecursive(child, outLights);
+        }
+
+        void Scene::collectAndQueueRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn, int &total)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            LightComponent *lc = go->getComponent<LightComponent>();
+            if (lc && lc->isActive())
+            {
+                Light &light = lc->getLight();
+                light.setPosition(go->getWorldPosition());
+                light.setDirection(go->getForward());
+                rs.addLight(&light);
+            }
+
+            MeshRenderer *mr = go->getComponent<MeshRenderer>();
+            if (mr && mr->isActive() && mr->getMesh())
+            {
+                ++total;
+                bool visible = !go->hasBounds() || frustum.ContainsBox(go->getWorldBounds());
+                if (visible)
+                    queueEntry(go, drawn);
+            }
+
+            for (GameObject *child : go->getChildren())
+                collectAndQueueRecursive(child, rs, frustum, drawn, total);
+        }
+
+        // Pushes go's MeshRenderer submeshes into mRenderQueue. Caller has already
+        // decided go is visible (frustum-tested, active, pending-destroy-checked).
+        void Scene::queueEntry(GameObject *go, int &drawn)
+        {
+            MeshRenderer *mr = go->getComponent<MeshRenderer>();
+            if (!mr || !mr->isActive() || !mr->getMesh())
+                return;
+
+            const Mat4 &world = go->getWorldTransform();
+            const std::vector<SubMesh *> &subMeshes = mr->getMesh()->getSubMeshes();
+            for (size_t i = 0; i < subMeshes.size(); ++i)
+            {
+                Material *mat = mr->getMaterial(i);
+                if (!mat)
+                    continue;
+
+                // A material's first pass having blending enabled is this engine's
+                // convention for "transparent" (see RenderQueue.h).
+                const std::vector<Pass *> &passes = mat->getTechnique()->getPasses();
+                bool transparent = !passes.empty() && passes.front()->getBlendEnabled();
+                if (transparent)
+                    mRenderQueue.addTransparent(subMeshes[i], mat, world);
+                else
+                    mRenderQueue.addOpaque(subMeshes[i], mat, world);
+            }
+            ++drawn;
+        }
+
+        void Scene::renderBatchesRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn, int &total)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            MeshBatchComponent *mb = go->getComponent<MeshBatchComponent>();
+            if (mb && mb->isActive() && mb->getMesh() && mb->getMaterial() && mb->getInstanceBuffer())
+            {
+                ++total;
+                bool visible = !go->hasBounds() || frustum.ContainsBox(go->getWorldBounds());
+                if (visible)
+                {
+                    for (SubMesh *sm : mb->getMesh()->getSubMeshes())
+                        rs.renderSubMeshInstanced(sm, mb->getMaterial(), mb->getInstanceBuffer(), mb->getInstanceCount());
+                    ++drawn;
+                }
+            }
+
+            for (GameObject *child : go->getChildren())
+                renderBatchesRecursive(child, rs, frustum, drawn, total);
+        }
+
+        void Scene::renderShadowVolumes(RenderSystem &rs, const Vec3 &lightWorldPos, Material *shadowMat, bool zfail)
+        {
+            if (!shadowMat || shadowMat->getTechnique()->getPasses().empty())
+                return;
+
+            // Lazily create the shared dynamic buffer every caster's
+            // extruded volume gets uploaded into, one at a time - same
+            // VET_FLOAT4 (xyz pos, w=keep/extrude) convention sv.vert
+            // expects (see ShadowVolume.h). Capacity matches what the
+            // original stencil-shadow demo validated as plenty for a
+            // single caster's silhouette.
+            const size_t kMaxShadowVerts = 65536;
+            if (!mShadowVolumeMesh)
+            {
+                mShadowVolumeMesh = new Mesh("__ShadowVolume");
+                mShadowVolumeSubMesh = mShadowVolumeMesh->createSubMesh();
+                mShadowVolumeSubMesh->useSharedVertices = false;
+                mShadowVolumeSubMesh->vertexData->vertexCount = 0;
+                mShadowVolumeSubMesh->vertexData->vertexDeclaration->addElement(0, 0, VET_FLOAT4, VES_POSITION);
+                mShadowVolumeBuffer = new HardwareVertexBuffer(sizeof(float) * 4, kMaxShadowVerts, HBU_DYNAMIC);
+                mShadowVolumeSubMesh->vertexData->vertexBufferBinding->setBinding(0, mShadowVolumeBuffer);
+                mShadowVolumeCapacity = kMaxShadowVerts;
+            }
+
+            for (GameObject *go : mGameObjects)
+                renderShadowVolumesRecursive(go, rs, lightWorldPos, shadowMat, zfail);
+        }
+
+        void Scene::renderShadowVolumesRecursive(GameObject *go, RenderSystem &rs, const Vec3 &lightWorldPos, Material *shadowMat, bool zfail)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            ShadowVolumeComponent *sv = go->getComponent<ShadowVolumeComponent>();
+            if (sv && sv->isActive())
+            {
+                // Edge list positions are in the caster's own model space
+                // (see ShadowEdgeList::build()), so the light needs to be
+                // there too - transform it by the caster's inverse world
+                // matrix, then draw the resulting volume with the caster's
+                // world matrix so it lines up with the mesh it's shadowing.
+                const Mat4 &world = go->getWorldTransform();
+                Vec3 lightLocal = Mat4::Inverse(world) * lightWorldPos;
+
+                Pass *pass = shadowMat->getTechnique()->getPasses()[0];
+                pass->getVertexProgramParameters()->setNamedConstant("uLightPos", lightLocal.x, lightLocal.y, lightLocal.z);
+
+                for (size_t i = 0; i < sv->getSubMeshCount(); ++i)
+                {
+                    int count = sv->getEdgeList(i).buildVolumeGPU(lightLocal, mShadowVolumeScratch, zfail);
+                    if (count <= 0 || (size_t)count > mShadowVolumeCapacity)
+                        continue;
+
+                    mShadowVolumeBuffer->lock();
+                    std::memcpy(mShadowVolumeBuffer->getDataPtr(), mShadowVolumeScratch.data(), count * sizeof(Vec4));
+                    mShadowVolumeBuffer->unlock();
+                    mShadowVolumeSubMesh->vertexData->vertexCount = (size_t)count;
+
+                    rs.setModel(world);
+                    rs.renderSubMesh(mShadowVolumeSubMesh, shadowMat);
+                    ++mShadowVolumeDrawCount;
+                }
+            }
+
+            for (GameObject *child : go->getChildren())
+                renderShadowVolumesRecursive(child, rs, lightWorldPos, shadowMat, zfail);
+        }
+
+        void Scene::renderShadowedAmbientRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            MeshRenderer *mr = go->getComponent<MeshRenderer>();
+            if (mr && mr->isActive() && mr->getMesh())
+            {
+                bool visible = !go->hasBounds() || frustum.ContainsBox(go->getWorldBounds());
+                if (visible)
+                {
+                    rs.setModel(go->getWorldTransform());
+                    const std::vector<SubMesh *> &subMeshes = mr->getMesh()->getSubMeshes();
+                    for (size_t i = 0; i < subMeshes.size(); ++i)
+                    {
+                        Material *m = mr->getMaterial(i);
+                        if (m) rs.renderSubMesh(subMeshes[i], m);
+                    }
+                    ++drawn;
+                }
+            }
+
+            for (GameObject *child : go->getChildren())
+                renderShadowedAmbientRecursive(child, rs, frustum, drawn);
+        }
+
+        void Scene::renderShadowedLitRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            MeshRenderer *mr = go->getComponent<MeshRenderer>();
+            if (mr && mr->isActive() && mr->getMesh())
+            {
+                bool visible = !go->hasBounds() || frustum.ContainsBox(go->getWorldBounds());
+                if (visible)
+                {
+                    rs.setModel(go->getWorldTransform());
+                    const std::vector<SubMesh *> &subMeshes = mr->getMesh()->getSubMeshes();
+                    for (size_t i = 0; i < subMeshes.size(); ++i)
+                    {
+                        Material *m = mr->getLitMaterial(i);
+                        if (m) { rs.renderSubMesh(subMeshes[i], m); ++drawn; }
+                    }
+                }
+            }
+
+            for (GameObject *child : go->getChildren())
+                renderShadowedLitRecursive(child, rs, frustum, drawn);
+        }
+
+        int Scene::renderShadowed(RenderSystem &rs, const Mat4 &proj, const Mat4 &view,
+                                   Material *shadowMat, bool zfail)
+        {
+            applyPendingRemoves();
+
+            rs.setProjection(proj);
+            rs.setView(view);
+            rs.clear(true, true, true);
+
+            Frustum frustum;
+            frustum.build(view, proj);
+
+            std::vector<Light *> lights;
+            for (GameObject *go : mGameObjects)
+                collectShadowLightsRecursive(go, lights);
+
+            mShadowStats = ShadowStats();
+            mShadowStats.lights = (int)lights.size();
+            mShadowVolumeDrawCount = 0;
+
+            // Pass 1: ambient - every caster's base material, once, writes depth.
+            int drawn = 0;
+            if (mShadowPassMask & SHADOW_PASS_AMBIENT)
+            {
+                rs.setStencilTest(false);
+                rs.setColorWriteEnabled(true);
+                rs.setDepthWrite(true);
+                for (GameObject *go : mGameObjects)
+                    renderShadowedAmbientRecursive(go, rs, frustum, drawn);
+                mShadowStats.ambientDraws = drawn;
+            }
+            else
+            {
+                // The lit pass depth-tests LEQUAL against depth the ambient
+                // pass normally writes. With ambient off, lay that depth
+                // down anyway (colour masked) so isolating the lit pass
+                // shows lighting, not a depth-test-failure mess.
+                rs.setStencilTest(false);
+                rs.setColorWriteEnabled(false);
+                rs.setDepthWrite(true);
+                for (GameObject *go : mGameObjects)
+                    renderShadowedAmbientRecursive(go, rs, frustum, drawn);
+                rs.setColorWriteEnabled(true);
+            }
+
+            // Pass 2+3 per light: shadow volumes -> stencil, then additive
+            // lit masked by stencil==0 (outside every shadow volume this
+            // light casts). Each light gets its own stencil mask - never
+            // combined into one pass, so N lights never cross-shadow.
+            for (Light *light : lights)
+            {
+                rs.clearLights();
+                rs.addLight(light);
+
+                bool stencilOn = (mShadowPassMask & SHADOW_PASS_STENCIL) != 0;
+                if (stencilOn)
+                {
+                    rs.setClearStencil(0);
+                    rs.clear(false, false, true);
+
+                    rs.setColorWriteEnabled(false);
+                    rs.setDepthWrite(false);
+                    rs.setStencilTest(true);
+                    rs.setStencilFunc(CMPF_ALWAYS_PASS, 0, 0xFF);
+                    if (zfail)
+                    {
+                        rs.setStencilOp(SF_FRONT, SOP_KEEP, SOP_DECREMENT_WRAP, SOP_KEEP);
+                        rs.setStencilOp(SF_BACK, SOP_KEEP, SOP_INCREMENT_WRAP, SOP_KEEP);
+                    }
+                    else
+                    {
+                        rs.setStencilOp(SF_FRONT, SOP_KEEP, SOP_KEEP, SOP_INCREMENT_WRAP);
+                        rs.setStencilOp(SF_BACK, SOP_KEEP, SOP_KEEP, SOP_DECREMENT_WRAP);
+                    }
+                    renderShadowVolumes(rs, light->getPosition(), shadowMat, zfail);
+
+                    rs.setColorWriteEnabled(true);
+                    rs.setStencilOp(SF_FRONT_AND_BACK, SOP_KEEP, SOP_KEEP, SOP_KEEP);
+                    rs.setStencilFunc(CMPF_EQUAL, 0, 0xFF);
+                }
+                else
+                {
+                    // No stencil mask: the lit pass lights everything, so
+                    // what you see is "shadows disabled", not "no shadows
+                    // computed" - lets you tell a broken volume from a
+                    // broken lit material.
+                    rs.setStencilTest(false);
+                    rs.setDepthWrite(false);
+                }
+
+                if (mShadowPassMask & SHADOW_PASS_LIT)
+                {
+                    int litDrawn = 0;
+                    for (GameObject *go : mGameObjects)
+                        renderShadowedLitRecursive(go, rs, frustum, litDrawn);
+                    mShadowStats.litDraws += litDrawn;
+                }
+            }
+
+            mShadowStats.volumeDraws = mShadowVolumeDrawCount;
+
+            rs.setStencilTest(false);
+            rs.setDepthWrite(true);
+            return drawn;
+        }
+
+        void Scene::renderDebug(float aspect)
+        {
+            if (!mDebugBatch || !mActiveCamera)
+                return;
+
+            Mat4 viewProj = mActiveCamera->getProjectionMatrix(aspect) * mActiveCamera->getViewMatrix();
+            mDebugBatch->SetProjection(viewProj);
+
+            if (mShowGrid)
+                mDebugBatch->DrawWireGrid(0.0f, mGridSlices, mGridSpacing);
+
+            if (mShowOctree && !mOctree.empty())
+            {
+                mDebugBatch->SetColor((unsigned char)80, (unsigned char)140, (unsigned char)230, (unsigned char)255);
+                drawOctreeRecursive(mOctree.getRoot());
+            }
+
+            for (GameObject *go : mGameObjects)
+                renderDebugRecursive(go);
+        }
+
+        void Scene::drawOctreeRecursive(const SceneOctreeNode *node)
+        {
+            if (!node)
+                return;
+
+            // Draws looseBounds(), not the tight split bounds() - looseBounds() is
+            // what queryFrustum() actually tests against (see its own comment), so
+            // this is the box that determines what's really culled at this node.
+            BoundingBox b = node->looseBounds();
+            mDebugBatch->DrawWireBox(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z);
+
+            if (!node->isLeaf)
+                for (int i = 0; i < 8; ++i)
+                    drawOctreeRecursive(node->children[i]);
+        }
+
+        void Scene::renderDebugRecursive(GameObject *go)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            if (go->getFlag(GOF_DEBUG_DRAW_BOUNDS))
+            {
+                if (go->hasBounds())
+                {
+                    // Whole-object (merged across every submesh) bounds - green.
+                    mDebugBatch->SetColor((unsigned char)90, (unsigned char)200, (unsigned char)90, (unsigned char)255);
+                    BoundingBox b = go->getWorldBounds();
+                    mDebugBatch->DrawWireBox(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z);
+                }
+
+                if (go->getFlag(GOF_DEBUG_DRAW_SUB_BOUNDS))
+                {
+
+                    // Per-submesh bounds - orange, only meaningful (differs from the
+                    // merged box) when the mesh has more than one submesh.
+                    if (MeshRenderer *mr = go->getComponent<MeshRenderer>())
+                    {
+                        if (mr->getMesh() && mr->getMesh()->getSubMeshes().size() > 1)
+                        {
+                            mDebugBatch->SetColor((unsigned char)230, (unsigned char)150, (unsigned char)40, (unsigned char)255);
+                            const Mat4 &world = go->getWorldTransform();
+                            for (SubMesh *sm : mr->getMesh()->getSubMeshes())
+                            {
+                                BoundingBox b = BoundingBox::TransformBoundingBox(sm->getBoundingBox(), world);
+                                mDebugBatch->DrawWireBox(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z);
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (GameObject *child : go->getChildren())
+                renderDebugRecursive(child);
+        }
+
+    } // namespace Scene
+} // namespace Aurora

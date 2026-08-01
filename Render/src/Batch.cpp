@@ -111,7 +111,12 @@ bool BatchRenderer::Init(const Config& config)
     // Reserve matrix stack
     mMatrixStack.reserve(mConfig.stackDepth);
 
-    // Init state cache (must be before any GL setup calls)
+    // GLStateCacheManager is a process-wide singleton, possibly shared with
+    // a RenderSystem that already owns this GL context (initializeCache()
+    // is idempotent specifically so whichever of RenderSystem::initialize()/
+    // BatchRenderer::Init() runs first does the real reset, and the other
+    // is a safe no-op instead of re-zeroing bookkeeping the first one - and
+    // everything since - already relies on).
     mStateCache = &GLStateCacheManager::getSingleton();
     mStateCache->initializeCache();
 
@@ -143,7 +148,10 @@ void BatchRenderer::Shutdown()
 {
     if (mVBO) { mVBO->release(); delete mVBO; mVBO = nullptr; }
     if (mIBO) { mIBO->release(); delete mIBO; mIBO = nullptr; }
-    if (mProgram) { mProgram->release(); delete mProgram; mProgram = nullptr; }
+    // mProgram is owned by GpuProgramManager (created via linkProgram), so
+    // we must NOT release/delete it here — otherwise removeAll() hits a
+    // dangling pointer in its mLinkedPrograms map (use-after-free).
+    mProgram = nullptr;
     if (mVAO) { glDeleteVertexArrays(1, &mVAO); mVAO = 0; }
     if (mWhiteTexture) { mStateCache->deleteGLTexture(GL_TEXTURE_2D, mWhiteTexture); mWhiteTexture = 0; }
     if (mFontTexture)
@@ -864,18 +872,28 @@ void BatchRenderer::DrawAxis(float x, float y, float z, float size)
     mCurrentColor = savedColor;
 }
 
-void BatchRenderer::DrawWireGrid(float y, float halfSize, int cells)
+void BatchRenderer::DrawWireGrid(float y, int slices, float spacing, bool axes)
 {
-    float step = (2.0f * halfSize) / (float)cells;
+    slices = slices < 1 ? 1 : slices;
+    const float half = (float)slices * spacing * 0.5f;
+
     SetTextureId(mWhiteTexture);
     Begin(MODE_LINES);
-    for (int i = 0; i <= cells; ++i)
+    for (int i = 0; i <= slices; ++i)
     {
-        float t = -halfSize + i * step;
-        Vertex3(t, y, -halfSize); Vertex3(t, y,  halfSize);
-        Vertex3(-halfSize, y, t); Vertex3( halfSize, y, t);
+        const float offset = -half + (float)i * spacing;
+        const bool center = axes && fabsf(offset) < 0.0001f;
+
+        if (center) SetColor(0.8f, 0.2f, 0.2f, 1.0f);
+        else SetColor(0.45f, 0.45f, 0.45f, 1.0f);
+        Vertex3(offset, y, -half); Vertex3(offset, y, half);
+
+        if (center) SetColor(0.2f, 0.8f, 0.2f, 1.0f);
+        else SetColor(0.45f, 0.45f, 0.45f, 1.0f);
+        Vertex3(-half, y, offset); Vertex3(half, y, offset);
     }
     End();
+    if (axes) SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
 void BatchRenderer::DrawTexture(unsigned int textureId,
@@ -1173,8 +1191,6 @@ void BatchRenderer::ApplyDrawCalls()
 
         vertexOffset += call.vertexCount;
     }
-
-    mStateCache->useGLProgram(0);
 }
 
 void BatchRenderer::SetupShaders()

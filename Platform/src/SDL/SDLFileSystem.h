@@ -28,6 +28,7 @@ protected:
     bool existsOnDisk(const std::string& name) const override;
     std::string resolveOnDisk(const std::string& name) const override;
     ByteArray readBinaryOnDisk(const std::string& name) const override;
+    bool writeBinaryOnDisk(const std::string& path, const ByteArray& data) const override;
 
 private:
     bool fileReadable(const std::string& path) const;

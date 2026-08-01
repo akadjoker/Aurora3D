@@ -7,6 +7,7 @@
 #define __Aurora_Light_H__
 
 #include "Aurora/Math.h"
+#include <cstdint>
 
 namespace Aurora
 {
@@ -21,6 +22,13 @@ enum LightType
 class Light
 {
 public:
+    enum LightFlags : uint32_t
+    {
+        LF_NONE         = 0,
+        LF_VISIBLE      = 1u << 0,
+        LF_CAST_SHADOWS = 1u << 1,
+    };
+
     explicit Light(LightType type = LT_POINT)
         : mType(type)
         , mPosition(0.0f, 0.0f, 0.0f)
@@ -33,7 +41,7 @@ public:
         , mAttenQuadratic(0.0f)
         , mSpotInnerDeg(30.0f)
         , mSpotOuterDeg(40.0f)
-        , mVisible(true)
+        , mFlags(LF_VISIBLE | LF_CAST_SHADOWS)
     {}
 
     void setType(LightType type) { mType = type; }
@@ -69,8 +77,21 @@ public:
     float getSpotlightInnerAngle() const { return mSpotInnerDeg; }
     float getSpotlightOuterAngle() const { return mSpotOuterDeg; }
 
-    void setVisible(bool visible) { mVisible = visible; }
-    bool isVisible() const { return mVisible; }
+    void setVisible(bool visible) { setFlag(LF_VISIBLE, visible); }
+    bool isVisible() const { return getFlag(LF_VISIBLE); }
+
+    // Whether this light should render into shadow maps.  The forward/
+    // deferred pipelines don't consume it yet, but setting it now lets
+    // scenes tag lights correctly ahead of the shadow pass implementation.
+    void setCastShadows(bool cast) { setFlag(LF_CAST_SHADOWS, cast); }
+    bool getCastShadows() const { return getFlag(LF_CAST_SHADOWS); }
+
+    bool getFlag(LightFlags f) const { return (mFlags & f) != 0; }
+    void setFlag(LightFlags f, bool value)
+    {
+        if (value) mFlags |= f;
+        else mFlags &= ~f;
+    }
 
 private:
     LightType mType;
@@ -81,7 +102,7 @@ private:
     float mRange;
     float mAttenConstant, mAttenLinear, mAttenQuadratic;
     float mSpotInnerDeg, mSpotOuterDeg;
-    bool mVisible;
+    uint32_t mFlags;
 };
 
 } // namespace Aurora

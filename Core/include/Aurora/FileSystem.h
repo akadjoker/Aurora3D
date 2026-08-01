@@ -43,6 +43,14 @@ public:
     ByteArray readBinary(const std::string& name) const;
     std::string readText(const std::string& name) const;
 
+    // Writes straight to `path` (no search-path resolution - unlike
+    // reading, there's no existing file to find candidates for, so the
+    // caller gives a real path, e.g. one of its own getSearchPaths()
+    // entries + a filename). Archives are read-only and never involved.
+    // Returns false on any I/O failure (logged by the platform backend).
+    bool writeBinary(const std::string& path, const ByteArray& data) const;
+    bool writeText(const std::string& path, const std::string& text) const;
+
     /**
      * Get the singleton instance of the file system.
      * The platform must initialize this with a concrete implementation.
@@ -65,6 +73,7 @@ protected:
     virtual bool existsOnDisk(const std::string& name) const = 0;
     virtual std::string resolveOnDisk(const std::string& name) const = 0;
     virtual ByteArray readBinaryOnDisk(const std::string& name) const = 0;
+    virtual bool writeBinaryOnDisk(const std::string& path, const ByteArray& data) const = 0;
 
     std::vector<std::string> mSearchPaths;
 

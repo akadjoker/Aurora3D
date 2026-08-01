@@ -1,0 +1,29 @@
+{
+  "name": "AtheneLitMat",
+  "cast_shadows": true,
+  "receive_shadows": true,
+  "passes": [
+    {
+      "vertex_program": { "name": "shadow_lit_vs", "file": "shaders/shadow_lit.vert" },
+      "fragment_program": { "name": "shadow_lit_fs", "file": "shaders/shadow_lit.frag" },
+      "depth_write": false,
+      "depth_check": true,
+      "depth_func": "less_equal",
+      "cull_mode": "none",
+      "blend": { "src": "one", "dst": "one" },
+      "textures": [
+        { "unit": 0, "sampler": "uColorTex", "file": "textures/egyptrockyfull.jpg" }
+      ],
+      "vertex_auto_constants": [
+        { "name": "uModel", "type": "world_matrix" },
+        { "name": "uView", "type": "view_matrix" },
+        { "name": "uProj", "type": "projection_matrix" }
+      ],
+      "fragment_auto_constants": [
+        { "name": "uLightCount", "type": "light_count" },
+        { "name": "uLightPos", "type": "light_position", "index": 0 },
+        { "name": "uLightColor", "type": "light_diffuse_colour", "index": 0 }
+      ]
+    }
+  ]
+}

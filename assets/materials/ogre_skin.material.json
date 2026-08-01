@@ -1,0 +1,27 @@
+{
+  "name": "OgreSkinMat",
+  "cast_shadows": true,
+  "receive_shadows": true,
+  "passes": [
+    {
+      "vertex_program": { "name": "tex_vs", "file": "shaders/tex.vert" },
+      "fragment_program": { "name": "tex_fs", "file": "shaders/tex.frag" },
+      "depth_write": true,
+      "depth_check": true,
+      "cull_mode": "none",
+      "textures": [
+        { "unit": 0, "sampler": "uColorTex", "file": "textures/GreenSkin.jpg" }
+      ],
+      "vertex_auto_constants": [
+        { "name": "uModel", "type": "world_matrix" },
+        { "name": "uView", "type": "view_matrix" },
+        { "name": "uProj", "type": "projection_matrix" }
+      ],
+      "fragment_auto_constants": [
+        { "name": "uLightCount", "type": "light_count" },
+        { "name": "uLightPos", "type": "light_position", "index": 0 },
+        { "name": "uLightColor", "type": "light_diffuse_colour", "index": 0 }
+      ]
+    }
+  ]
+}

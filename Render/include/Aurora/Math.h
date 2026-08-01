@@ -290,6 +290,40 @@ struct Vec2
     Vec2 lerp(const Vec2& v, float f) const { return Vec2(x + (v.x - x) * f, y + (v.y - y) * f); }
 };
 
+// Vec2i: integer 2D vector, useful for pixel-perfect UI coordinates.
+struct Vec2i
+{
+    int x, y;
+
+    Vec2i() : x(0), y(0) {}
+    Vec2i(int v) : x(v), y(v) {}
+    Vec2i(int X, int Y) : x(X), y(Y) {}
+
+    void set(int X, int Y)
+    {
+        x = X;
+        y = Y;
+    }
+
+    bool operator==(const Vec2i& v) const { return x == v.x && y == v.y; }
+    bool operator!=(const Vec2i& v) const { return x != v.x || y != v.y; }
+
+    Vec2i operator-() const { return Vec2i(-x, -y); }
+    Vec2i operator+(const Vec2i& v) const { return Vec2i(x + v.x, y + v.y); }
+    Vec2i& operator+=(const Vec2i& v) { x += v.x; y += v.y; return *this; }
+    Vec2i operator-(const Vec2i& v) const { return Vec2i(x - v.x, y - v.y); }
+    Vec2i& operator-=(const Vec2i& v) { x -= v.x; y -= v.y; return *this; }
+    Vec2i operator*(int s) const { return Vec2i(x * s, y * s); }
+    Vec2i& operator*=(int s) { x *= s; y *= s; return *this; }
+    Vec2i operator/(int s) const { return Vec2i(x / s, y / s); }
+    Vec2i& operator/=(int s) { x /= s; y /= s; return *this; }
+};
+
+inline Vec2i operator*(int s, const Vec2i& v)
+{
+    return v * s;
+}
+
 struct Vec3
 {
 
@@ -552,6 +586,81 @@ struct Vec4
 inline Vec4 operator*(float s, const Vec4& v)
 {
     return v * s;
+}
+
+// -------------------------------------------------------------------------------------------------
+// Color
+// -------------------------------------------------------------------------------------------------
+
+struct Color
+{
+    union
+    {
+        struct { u8 r, g, b, a; };
+        u32 abgr;
+    };
+
+    Color() : r(255), g(255), b(255), a(255) {}
+    Color(u8 R, u8 G, u8 B, u8 A = 255) : r(R), g(G), b(B), a(A) {}
+    explicit Color(u32 packed) : abgr(packed) {}
+
+    static Color fromARGB(u32 argb)
+    {
+        return Color(static_cast<u8>((argb >> 16) & 0xFF),
+                     static_cast<u8>((argb >> 8) & 0xFF),
+                     static_cast<u8>(argb & 0xFF),
+                     static_cast<u8>((argb >> 24) & 0xFF));
+    }
+
+    static Color fromABGR(u32 abgrValue)
+    {
+        return Color(abgrValue);
+    }
+
+    u32 toARGB() const
+    {
+        return (static_cast<u32>(a) << 24) |
+               (static_cast<u32>(r) << 16) |
+               (static_cast<u32>(g) << 8) |
+               static_cast<u32>(b);
+    }
+
+    u32 toABGR() const { return abgr; }
+
+    u8 getAlpha() const { return a; }
+    u8 getRed() const { return r; }
+    u8 getGreen() const { return g; }
+    u8 getBlue() const { return b; }
+
+    void setAlpha(u8 alpha) { a = alpha; }
+    void setRed(u8 red) { r = red; }
+    void setGreen(u8 green) { g = green; }
+    void setBlue(u8 blue) { b = blue; }
+
+    Color interpolate(const Color& other, float t) const
+    {
+        float invT = 1.0f - t;
+        return Color(static_cast<u8>(r * invT + other.r * t + 0.5f),
+                     static_cast<u8>(g * invT + other.g * t + 0.5f),
+                     static_cast<u8>(b * invT + other.b * t + 0.5f),
+                     static_cast<u8>(a * invT + other.a * t + 0.5f));
+    }
+
+    Color operator*(float s) const
+    {
+        return Color(static_cast<u8>(Clamp(r * s, 0.0f, 255.0f)),
+                     static_cast<u8>(Clamp(g * s, 0.0f, 255.0f)),
+                     static_cast<u8>(Clamp(b * s, 0.0f, 255.0f)),
+                     static_cast<u8>(Clamp(a * s, 0.0f, 255.0f)));
+    }
+
+    bool operator==(const Color& c) const { return abgr == c.abgr; }
+    bool operator!=(const Color& c) const { return abgr != c.abgr; }
+};
+
+inline Color operator*(float s, const Color& c)
+{
+    return c * s;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -955,6 +1064,36 @@ struct Mat4
         m.x[10] = (f + n) / (n - f);
         m.x[11] = -1;
         m.x[14] = 2 * f * n / (n - f);
+        m.x[15] = 0;
+
+        return m;
+    }
+    // Infinite far-plane perspective matrix (f -> infinity limit of Perspective()),
+    // matching Ogre's Frustum::updateFrustumImpl exactly (see OgreFrustum.cpp,
+    // farDist==0 branch). Required for GPU-extruded stencil shadow volumes: a
+    // vertex pushed to infinity via w=0 (see sv.vert) needs the far row of the
+    // projection matrix to stay finite as f->infinity, otherwise it is clipped
+    // at the far plane and the shadow volume "leaks" (visible as broken stencil
+    // counts). Ogre deliberately does NOT use the exact q=-1 limit here: that
+    // would put the extruded point at exactly NDC z=1, i.e. exactly coplanar
+    // with a caster surface that happens to reach the far plane, causing that
+    // surface to z-fight against the shadow volume's own light cap. The small
+    // INFINITE_FAR_PLANE_ADJUST epsilon biases q just enough to avoid the tie.
+    static Mat4 PerspectiveInfinite(double fovY, double aspect, double nearPlane)
+    {
+        const double kInfiniteFarPlaneAdjust = 0.00001;
+
+        double height = 1.0 / tan(fovY * Pi / 360.0);
+        double width = height / aspect;
+        double n = nearPlane;
+
+        Mat4 m;
+
+        m.x[0] = width;
+        m.x[5] = height;
+        m.x[10] = kInfiniteFarPlaneAdjust - 1.0;
+        m.x[11] = -1;
+        m.x[14] = n * (kInfiniteFarPlaneAdjust - 2.0);
         m.x[15] = 0;
 
         return m;
@@ -2378,31 +2517,29 @@ public:
         corner = mm * Vec4(-1, 1, 1, 1);
         m_corners[7] = Vec3(corner.x / corner.w, corner.y / corner.w, corner.z / corner.w);
     }
-    bool SphereInside(Vec3 pos, float rad) const
+    // True if the sphere is inside or intersects the frustum, false if
+    // entirely outside. Was previously broken two ways: it used
+    // Plane3D::distanceToPoint(), which returns |signed distance| (see its
+    // definition below) so a sphere deep on the *interior* side could still
+    // trip ">rad" and get discarded; and it returned true on that early-out,
+    // i.e. the opposite of what "SphereInside" says and the opposite of
+    // ContainsBox()'s convention. Fixed to use the plane's actual signed
+    // distance (planes point outward, interior is negative) and to return
+    // false only once every plane proves the sphere is fully on the outside.
+    bool SphereInside(const Vec3& pos, float rad) const
     {
         for (u32 i = 0; i < 6; ++i)
         {
-            if (m_planes[i].distanceToPoint(pos) > rad) return true;
+            float signedDist = Vec3::Dot(m_planes[i].normal, pos) + m_planes[i].dist;
+            if (signedDist > rad) return false; // fully outside this one plane
         }
-
-        return false;
+        return true;
     }
-    bool BoxInside(BoundingBox& b) const
-    {
-        for (u32 i = 0; i < 6; ++i)
-        {
-            const Vec3& n = m_planes[i].normal;
 
-            Vec3 positive = b.min;
-            if (n.x <= 0) positive.x = b.max.x;
-            if (n.y <= 0) positive.y = b.max.y;
-            if (n.z <= 0) positive.z = b.max.z;
-
-            if (m_planes[i].distanceToPoint(positive) > 0) return true;
-        }
-
-        return false;
-    }
+    // Same bug as SphereInside() had, and same fix - just delegate to the
+    // already-correct ContainsBox() instead of keeping two copies of the
+    // AABB/frustum test in sync.
+    bool BoxInside(const BoundingBox& b) const { return ContainsBox(b); }
 
     // Teste AABB-vs-frustum correto (signed distance + p-vertex). Devolve true
     // se a caixa está dentro ou interseta o frustum; false se totalmente fora.

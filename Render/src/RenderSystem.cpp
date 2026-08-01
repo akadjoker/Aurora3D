@@ -52,6 +52,49 @@ static GLenum sceneBlendFactorToGL(SceneBlendFactor f)
     return GL_ONE;
 }
 
+static GLenum compareFunctionToGL(CompareFunction f)
+{
+    switch (f)
+    {
+        case CMPF_ALWAYS_FAIL: return GL_NEVER;
+        case CMPF_ALWAYS_PASS: return GL_ALWAYS;
+        case CMPF_LESS: return GL_LESS;
+        case CMPF_LESS_EQUAL: return GL_LEQUAL;
+        case CMPF_EQUAL: return GL_EQUAL;
+        case CMPF_NOT_EQUAL: return GL_NOTEQUAL;
+        case CMPF_GREATER_EQUAL: return GL_GEQUAL;
+        case CMPF_GREATER: return GL_GREATER;
+    }
+    return GL_LESS;
+}
+
+static GLenum stencilOpToGL(StencilOperation op)
+{
+    switch (op)
+    {
+        case SOP_KEEP: return GL_KEEP;
+        case SOP_ZERO: return GL_ZERO;
+        case SOP_REPLACE: return GL_REPLACE;
+        case SOP_INCREMENT: return GL_INCR;
+        case SOP_DECREMENT: return GL_DECR;
+        case SOP_INCREMENT_WRAP: return GL_INCR_WRAP;
+        case SOP_DECREMENT_WRAP: return GL_DECR_WRAP;
+        case SOP_INVERT: return GL_INVERT;
+    }
+    return GL_KEEP;
+}
+
+static GLenum stencilFaceToGL(StencilFace face)
+{
+    switch (face)
+    {
+        case SF_FRONT: return GL_FRONT;
+        case SF_BACK: return GL_BACK;
+        case SF_FRONT_AND_BACK: return GL_FRONT_AND_BACK;
+    }
+    return GL_FRONT_AND_BACK;
+}
+
 RenderSystem::RenderSystem()
     : mWidth(0), mHeight(0), mStateCache(nullptr), mVAO(0), mBoundProgram(nullptr),
       mPipeline(new ForwardPipeline())
@@ -142,6 +185,21 @@ void RenderSystem::setClearStencil(int stencil)
     }
 }
 
+void RenderSystem::resetFrameStats()
+{
+    mDrawCalls = 0;
+    mStateCache->resetSwitchCounters();
+}
+
+RenderSystem::FrameStats RenderSystem::getFrameStats() const
+{
+    FrameStats stats;
+    stats.drawCalls = mDrawCalls;
+    stats.programSwitches = mStateCache->getProgramSwitches();
+    stats.textureSwitches = mStateCache->getTextureSwitches();
+    return stats;
+}
+
 void RenderSystem::clear(bool colour, bool depth, bool stencil)
 {
     GLbitfield mask = 0;
@@ -185,16 +243,36 @@ void RenderSystem::setViewport(Viewport* viewport)
 void RenderSystem::setProjection(const Mat4& proj)
 {
     mProjection = proj;
+    ++mCameraUniformVersion;
 }
 
 void RenderSystem::setView(const Mat4& view)
 {
     mView = view;
+    ++mCameraUniformVersion;
 }
 
 void RenderSystem::setModel(const Mat4& model)
 {
     mModel = model;
+}
+
+void RenderSystem::uploadCameraUniforms()
+{
+    // Upload uProj/uView only when the bound program or the camera matrices
+    // changed since the last upload — avoids redundant glUniformMatrix4fv
+    // on every draw call (the matrices are per-camera, not per-object).
+    GLuint prog = mBoundProgram ? mBoundProgram->getProgramHandle() : 0;
+    if (prog == mCameraUniformProgram && mCameraUniformVersion == mCameraUniformUploadedVersion)
+        return;
+
+    GLint projLoc = mBoundProgram->getUniformLocation("uProj");
+    GLint viewLoc = mBoundProgram->getUniformLocation("uView");
+    if (projLoc >= 0) mBoundProgram->setUniformMat4(projLoc, mProjection);
+    if (viewLoc >= 0) mBoundProgram->setUniformMat4(viewLoc, mView);
+
+    mCameraUniformProgram = prog;
+    mCameraUniformUploadedVersion = mCameraUniformVersion;
 }
 
 void RenderSystem::setRenderTarget(RenderTarget* target)
@@ -228,6 +306,8 @@ void RenderSystem::applyPass(Pass* pass)
     mStateCache->useGLProgram(mBoundProgram->getProgramHandle());
     mStateCache->setDepthMask(pass->getDepthWrite());
     mStateCache->setDepthTest(pass->getDepthCheck());
+    mStateCache->setDepthFunc(compareFunctionToGL(pass->getDepthFunc()));
+    mStateCache->setPolygonOffset(pass->getDepthBiasEnabled(), pass->getDepthBiasFactor(), pass->getDepthBiasUnits());
     mStateCache->setCullFace(pass->getCullingMode() != CULL_NONE);
     mStateCache->setCullFaceMode(cullModeToGL(pass->getCullingMode()));
 
@@ -304,8 +384,8 @@ void RenderSystem::renderFullscreenPass(Pass* pass)
 void RenderSystem::addLight(Light* light)
 {
     if (!light) return;
-    if (std::find(mLights.begin(), mLights.end(), light) == mLights.end())
-        mLights.push_back(light);
+    //if (std::find(mLights.begin(), mLights.end(), light) == mLights.end())
+    mLights.push_back(light);
 }
 
 void RenderSystem::removeLight(Light* light)
@@ -316,6 +396,8 @@ void RenderSystem::removeLight(Light* light)
 
 void RenderSystem::clearLights()
 {
+    // Lights are non-owning pointers (owned by LightComponent), so just
+    // clear the list — never delete them here.
     mLights.clear();
 }
 
@@ -324,14 +406,14 @@ void RenderSystem::setStencilTest(bool enable)
     mStateCache->setStencilTest(enable);
 }
 
-void RenderSystem::setStencilFunc(GLenum func, GLint ref, GLuint mask)
+void RenderSystem::setStencilFunc(CompareFunction func, int ref, unsigned int mask)
 {
-    glStencilFunc(func, ref, mask);
+    glStencilFunc(compareFunctionToGL(func), ref, mask);
 }
 
-void RenderSystem::setStencilOp(GLenum face, GLenum sfail, GLenum dpfail, GLenum dppass)
+void RenderSystem::setStencilOp(StencilFace face, StencilOperation sfail, StencilOperation dpfail, StencilOperation dppass)
 {
-    glStencilOpSeparate(face, sfail, dpfail, dppass);
+    glStencilOpSeparate(stencilFaceToGL(face), stencilOpToGL(sfail), stencilOpToGL(dpfail), stencilOpToGL(dppass));
 }
 
 void RenderSystem::setColorWriteEnabled(bool enabled)
@@ -342,6 +424,37 @@ void RenderSystem::setColorWriteEnabled(bool enabled)
 void RenderSystem::setDepthWrite(bool enabled)
 {
     mStateCache->setDepthMask(enabled);
+}
+
+void RenderSystem::setDepthCheck(bool enabled)
+{
+    mStateCache->setDepthTest(enabled);
+}
+
+void RenderSystem::setDepthFunc(CompareFunction func)
+{
+    mStateCache->setDepthFunc(compareFunctionToGL(func));
+}
+
+void RenderSystem::setCullingMode(CullMode mode)
+{
+    mStateCache->setCullFace(mode != CULL_NONE);
+    mStateCache->setCullFaceMode(cullModeToGL(mode));
+}
+
+void RenderSystem::setPolygonOffset(bool enabled, float factor, float units)
+{
+    mStateCache->setPolygonOffset(enabled, factor, units);
+}
+
+void RenderSystem::setBlend(bool enabled)
+{
+    mStateCache->setBlend(enabled);
+}
+
+void RenderSystem::setBlendFunc(SceneBlendFactor src, SceneBlendFactor dst)
+{
+    mStateCache->setBlendFunc(sceneBlendFactorToGL(src), sceneBlendFactorToGL(dst));
 }
 
 void RenderSystem::setRenderPipeline(RenderPipeline* pipeline)
@@ -375,22 +488,33 @@ void RenderSystem::renderSubMeshWithPass(SubMesh* subMesh, Pass* pass)
 
     if (!pass || !mBoundProgram) return;
 
-    // Set per-frame transform uniforms via LinkedProgram (cached locations)
-    mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uProj"), mProjection);
-    mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uView"), mView);
+    // uProj/uView uploaded once per program/camera-change (see uploadCameraUniforms).
+    uploadCameraUniforms();
     mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uModel"), mModel);
 
     VertexData* vd = subMesh->vertexData;
     HardwareVertexBuffer* vb = vd->vertexBufferBinding->getBuffer(0);
     if (!vb) return;
 
-    // Ensure our VAO is bound (the 2D batch renderer uses its own VAO and
-    // may have left it bound); attributes below are set on this VAO.
-    mStateCache->bindGLVertexArray(mVAO);
+    // Use the per-VertexData VAO (lazy-created, caches all attribute setup)
+    // instead of re-issuing glEnableVertexAttribArray / glVertexAttribPointer
+    // on every draw call. Falls back to the legacy global VAO path if the
+    // per-VertexData VAO couldn't be created.
+    GLuint vao = vd->getVAO();
+    if (vao)
+    {
+        mStateCache->bindGLVertexArray(vao);
+    }
+    else
+    {
+        mStateCache->bindGLVertexArray(mVAO);
+        mStateCache->bindGLBuffer(GL_ARRAY_BUFFER, vb->getGLBuffer());
+        vd->vertexDeclaration->bind(0, vb->getVertexSize(), vb);
+    }
 
-    mStateCache->bindGLBuffer(GL_ARRAY_BUFFER, vb->getGLBuffer());
-    vd->vertexDeclaration->bind(0, vb->getVertexSize(), vb);
-
+    // Index buffer is intentionally NOT stored in the VAO — a shared vertex
+    // buffer can be paired with different index buffers across sub-meshes,
+    // so rebind it every draw (matching Ogre's approach).
     if (subMesh->indexData && subMesh->indexData->indexBuffer)
     {
         HardwareIndexBuffer* ib = subMesh->indexData->indexBuffer;
@@ -406,10 +530,14 @@ void RenderSystem::renderSubMeshWithPass(SubMesh* subMesh, Pass* pass)
         glDrawArrays(GL_TRIANGLES, static_cast<GLint>(vd->vertexStart),
                      static_cast<GLsizei>(vd->vertexCount));
     }
+    ++mDrawCalls;
 
-    for (const auto& e : vd->vertexDeclaration->getElements())
+    // Only disable attribs on the legacy fallback path — the VAO path
+    // encapsulates all attribute state and doesn't need it.
+    if (!vao)
     {
-        glDisableVertexAttribArray(VertexDeclaration::getAttribLocation(e.semantic, e.index));
+        for (const auto& e : vd->vertexDeclaration->getElements())
+            glDisableVertexAttribArray(VertexDeclaration::getAttribLocation(e.semantic, e.index));
     }
 }
 
@@ -432,19 +560,29 @@ void RenderSystem::renderSubMeshInstancedWithPass(SubMesh* subMesh, Pass* pass,
 
     if (!pass || !mBoundProgram) return;
 
+    // uProj/uView uploaded once per program/camera-change (see uploadCameraUniforms).
     // No uModel here - the instanced vertex shader reads the per-instance
     // matrix from the attribute stream set up below instead.
-    mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uProj"), mProjection);
-    mBoundProgram->setUniformMat4(mBoundProgram->getUniformLocation("uView"), mView);
+    uploadCameraUniforms();
 
     VertexData* vd = subMesh->vertexData;
     HardwareVertexBuffer* vb = vd->vertexBufferBinding->getBuffer(0);
     if (!vb) return;
 
-    mStateCache->bindGLVertexArray(mVAO);
-
-    mStateCache->bindGLBuffer(GL_ARRAY_BUFFER, vb->getGLBuffer());
-    vd->vertexDeclaration->bind(0, vb->getVertexSize(), vb);
+    // Use per-VertexData VAO for the mesh's base attributes, then layer
+    // the per-instance matrix attributes on top each draw (they come from
+    // a separate, frequently-changing instance buffer).
+    GLuint vao = vd->getVAO();
+    if (vao)
+    {
+        mStateCache->bindGLVertexArray(vao);
+    }
+    else
+    {
+        mStateCache->bindGLVertexArray(mVAO);
+        mStateCache->bindGLBuffer(GL_ARRAY_BUFFER, vb->getGLBuffer());
+        vd->vertexDeclaration->bind(0, vb->getVertexSize(), vb);
+    }
 
     // Per-instance world matrix: 4 consecutive vec4 attributes (one mat4,
     // column-major to match Mat4::x[16]), advanced once per instance rather
@@ -476,9 +614,16 @@ void RenderSystem::renderSubMeshInstancedWithPass(SubMesh* subMesh, Pass* pass,
         glDrawArraysInstanced(GL_TRIANGLES, static_cast<GLint>(vd->vertexStart),
                      static_cast<GLsizei>(vd->vertexCount), static_cast<GLsizei>(instanceCount));
     }
+    ++mDrawCalls;
 
-    for (const auto& e : vd->vertexDeclaration->getElements())
-        glDisableVertexAttribArray(VertexDeclaration::getAttribLocation(e.semantic, e.index));
+    // Per-instance attribs always need cleanup (they're set every draw from
+    // the volatile instance buffer). Base attribs only need cleanup on the
+    // legacy fallback path (VAO encapsulates them otherwise).
+    if (!vao)
+    {
+        for (const auto& e : vd->vertexDeclaration->getElements())
+            glDisableVertexAttribArray(VertexDeclaration::getAttribLocation(e.semantic, e.index));
+    }
     for (unsigned int col = 0; col < 4; ++col)
     {
         unsigned int loc = INSTANCE_MATRIX_ATTRIB_BASE + col;

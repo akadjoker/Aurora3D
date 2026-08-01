@@ -1,0 +1,433 @@
+#include "Aurora/Scene/MaterialSerializer.h"
+#include "Aurora/Material.h"
+#include "Aurora/GpuProgram.h"
+#include "Aurora/Texture.h"
+#include "Aurora/FileSystem.h"
+#include "Aurora/Log.h"
+#include "nlohmann/json.hpp"
+
+using Json = nlohmann::json;
+
+namespace Aurora
+{
+namespace Scene
+{
+
+namespace
+{
+
+// --- string <-> enum tables. One pair of functions per enum, all in this
+// one file, instead of spreading string parsing across Material.h/Pass. ---
+
+CullMode cullModeFromString(const std::string& s)
+{
+    if (s == "clockwise") return CULL_CLOCKWISE;
+    if (s == "anticlockwise") return CULL_ANTICLOCKWISE;
+    return CULL_NONE;
+}
+
+const char* cullModeToString(CullMode m)
+{
+    switch (m)
+    {
+        case CULL_CLOCKWISE: return "clockwise";
+        case CULL_ANTICLOCKWISE: return "anticlockwise";
+        default: return "none";
+    }
+}
+
+CompareFunction compareFuncFromString(const std::string& s)
+{
+    if (s == "always_fail") return CMPF_ALWAYS_FAIL;
+    if (s == "always_pass") return CMPF_ALWAYS_PASS;
+    if (s == "less_equal") return CMPF_LESS_EQUAL;
+    if (s == "equal") return CMPF_EQUAL;
+    if (s == "not_equal") return CMPF_NOT_EQUAL;
+    if (s == "greater_equal") return CMPF_GREATER_EQUAL;
+    if (s == "greater") return CMPF_GREATER;
+    return CMPF_LESS;
+}
+
+const char* compareFuncToString(CompareFunction f)
+{
+    switch (f)
+    {
+        case CMPF_ALWAYS_FAIL: return "always_fail";
+        case CMPF_ALWAYS_PASS: return "always_pass";
+        case CMPF_LESS_EQUAL: return "less_equal";
+        case CMPF_EQUAL: return "equal";
+        case CMPF_NOT_EQUAL: return "not_equal";
+        case CMPF_GREATER_EQUAL: return "greater_equal";
+        case CMPF_GREATER: return "greater";
+        default: return "less";
+    }
+}
+
+SceneBlendFactor blendFactorFromString(const std::string& s)
+{
+    if (s == "zero") return SBF_ZERO;
+    if (s == "dest_colour") return SBF_DEST_COLOUR;
+    if (s == "source_colour") return SBF_SOURCE_COLOUR;
+    if (s == "one_minus_dest_colour") return SBF_ONE_MINUS_DEST_COLOUR;
+    if (s == "one_minus_source_colour") return SBF_ONE_MINUS_SOURCE_COLOUR;
+    if (s == "dest_alpha") return SBF_DEST_ALPHA;
+    if (s == "one_minus_dest_alpha") return SBF_ONE_MINUS_DEST_ALPHA;
+    if (s == "source_alpha") return SBF_SOURCE_ALPHA;
+    if (s == "one_minus_source_alpha") return SBF_ONE_MINUS_SOURCE_ALPHA;
+    return SBF_ONE;
+}
+
+const char* blendFactorToString(SceneBlendFactor f)
+{
+    switch (f)
+    {
+        case SBF_ZERO: return "zero";
+        case SBF_DEST_COLOUR: return "dest_colour";
+        case SBF_SOURCE_COLOUR: return "source_colour";
+        case SBF_ONE_MINUS_DEST_COLOUR: return "one_minus_dest_colour";
+        case SBF_ONE_MINUS_SOURCE_COLOUR: return "one_minus_source_colour";
+        case SBF_DEST_ALPHA: return "dest_alpha";
+        case SBF_ONE_MINUS_DEST_ALPHA: return "one_minus_dest_alpha";
+        case SBF_SOURCE_ALPHA: return "source_alpha";
+        case SBF_ONE_MINUS_SOURCE_ALPHA: return "one_minus_source_alpha";
+        default: return "one";
+    }
+}
+
+AutoConstantType autoConstantFromString(const std::string& s)
+{
+    if (s == "view_matrix") return ACT_VIEW_MATRIX;
+    if (s == "projection_matrix") return ACT_PROJECTION_MATRIX;
+    if (s == "worldview_matrix") return ACT_WORLDVIEW_MATRIX;
+    if (s == "viewproj_matrix") return ACT_VIEWPROJ_MATRIX;
+    if (s == "worldviewproj_matrix") return ACT_WORLDVIEWPROJ_MATRIX;
+    if (s == "inverse_view_matrix") return ACT_INVERSE_VIEW_MATRIX;
+    if (s == "camera_position") return ACT_CAMERA_POSITION;
+    if (s == "time") return ACT_TIME;
+    if (s == "texture_viewproj_matrix") return ACT_TEXTURE_VIEWPROJ_MATRIX;
+    if (s == "light_count") return ACT_LIGHT_COUNT;
+    if (s == "light_position") return ACT_LIGHT_POSITION;
+    if (s == "light_direction") return ACT_LIGHT_DIRECTION;
+    if (s == "light_diffuse_colour") return ACT_LIGHT_DIFFUSE_COLOUR;
+    if (s == "light_attenuation") return ACT_LIGHT_ATTENUATION;
+    return ACT_WORLD_MATRIX;
+}
+
+const char* autoConstantToString(AutoConstantType t)
+{
+    switch (t)
+    {
+        case ACT_VIEW_MATRIX: return "view_matrix";
+        case ACT_PROJECTION_MATRIX: return "projection_matrix";
+        case ACT_WORLDVIEW_MATRIX: return "worldview_matrix";
+        case ACT_VIEWPROJ_MATRIX: return "viewproj_matrix";
+        case ACT_WORLDVIEWPROJ_MATRIX: return "worldviewproj_matrix";
+        case ACT_INVERSE_VIEW_MATRIX: return "inverse_view_matrix";
+        case ACT_CAMERA_POSITION: return "camera_position";
+        case ACT_TIME: return "time";
+        case ACT_TEXTURE_VIEWPROJ_MATRIX: return "texture_viewproj_matrix";
+        case ACT_LIGHT_COUNT: return "light_count";
+        case ACT_LIGHT_POSITION: return "light_position";
+        case ACT_LIGHT_DIRECTION: return "light_direction";
+        case ACT_LIGHT_DIFFUSE_COLOUR: return "light_diffuse_colour";
+        case ACT_LIGHT_ATTENUATION: return "light_attenuation";
+        default: return "world_matrix";
+    }
+}
+
+// Reads {"name": "...", "file": "..."} and makes sure GpuProgramManager has
+// that program (loading it from 'file' if this is the first material to
+// reference it - createProgramFromFile() itself dedupes by name). Returns
+// the program name to hand to Pass::setVertexProgram()/setFragmentProgram(),
+// or an empty string on failure.
+std::string resolveProgram(const Json& in, GpuProgram::Type type)
+{
+    std::string name = in.value("name", std::string());
+    std::string file = in.value("file", std::string());
+    if (name.empty() || file.empty())
+    {
+        Log::error("MaterialSerializer: program entry needs both 'name' and 'file'");
+        return std::string();
+    }
+    if (!GpuProgramManager::getSingleton().createProgramFromFile(name, file, type))
+        return std::string();
+    return name;
+}
+
+void writeProgram(Json& out, const std::string& name, const std::string& file)
+{
+    out["name"] = name;
+    out["file"] = file;
+}
+
+bool loadPass(Material* mat, const Json& pj)
+{
+    Pass* pass = mat->getTechnique()->createPass();
+
+    if (!pj.contains("vertex_program") || !pj.contains("fragment_program"))
+    {
+        Log::error("MaterialSerializer: pass is missing vertex_program/fragment_program");
+        return false;
+    }
+
+    std::string vsName = resolveProgram(pj["vertex_program"], GpuProgram::VERTEX_PROGRAM);
+    std::string fsName = resolveProgram(pj["fragment_program"], GpuProgram::FRAGMENT_PROGRAM);
+    if (vsName.empty() || fsName.empty())
+        return false;
+    pass->setVertexProgram(vsName);
+    pass->setFragmentProgram(fsName);
+
+    pass->setDepthWrite(pj.value("depth_write", true));
+    pass->setDepthCheck(pj.value("depth_check", true));
+    pass->setDepthFunc(compareFuncFromString(pj.value("depth_func", std::string("less"))));
+    pass->setCullingMode(cullModeFromString(pj.value("cull_mode", std::string("none"))));
+    pass->setSupportsInstancing(pj.value("instancing", false));
+
+    if (pj.contains("depth_bias"))
+    {
+        const Json& db = pj["depth_bias"];
+        pass->setDepthBias(db.value("factor", 0.0f), db.value("units", 0.0f));
+    }
+
+    if (pj.contains("blend"))
+    {
+        const Json& b = pj["blend"];
+        SceneBlendFactor src = blendFactorFromString(b.value("src", std::string("one")));
+        SceneBlendFactor dst = blendFactorFromString(b.value("dst", std::string("zero")));
+        pass->setSceneBlending(src, dst);
+    }
+
+    if (pj.contains("textures") && pj["textures"].is_array())
+    {
+        for (const auto& tj : pj["textures"])
+        {
+            unsigned short unit = tj.value("unit", (unsigned short)0);
+            std::string sampler = tj.value("sampler", std::string());
+            std::string file = tj.value("file", std::string());
+            if (sampler.empty() || file.empty())
+            {
+                Log::error("MaterialSerializer: texture unit needs 'sampler' and 'file'");
+                continue;
+            }
+            // Texture name = file path: stable, unique, and lets every
+            // material referencing the same image share one Texture.
+            Texture* tex = TextureManager::getSingleton().getByName(file);
+            if (!tex)
+            {
+                tex = TextureManager::getSingleton().createManual(file);
+                if (!tex->loadFromFile(file))
+                    Log::error("MaterialSerializer: failed to load texture '%s'", file.c_str());
+            }
+            pass->addTextureUnit(unit, tex, sampler);
+        }
+    }
+
+    if (pj.contains("vertex_auto_constants") && pj["vertex_auto_constants"].is_array())
+    {
+        for (const auto& aj : pj["vertex_auto_constants"])
+        {
+            std::string name = aj.value("name", std::string());
+            AutoConstantType type = autoConstantFromString(aj.value("type", std::string("world_matrix")));
+            if (aj.contains("index"))
+                pass->getVertexProgramParameters()->setNamedAutoConstant(name, type, aj["index"].get<size_t>());
+            else
+                pass->getVertexProgramParameters()->setNamedAutoConstant(name, type);
+        }
+    }
+
+    if (pj.contains("fragment_auto_constants") && pj["fragment_auto_constants"].is_array())
+    {
+        for (const auto& aj : pj["fragment_auto_constants"])
+        {
+            std::string name = aj.value("name", std::string());
+            AutoConstantType type = autoConstantFromString(aj.value("type", std::string("world_matrix")));
+            if (aj.contains("index"))
+                pass->getFragmentProgramParameters()->setNamedAutoConstant(name, type, aj["index"].get<size_t>());
+            else
+                pass->getFragmentProgramParameters()->setNamedAutoConstant(name, type);
+        }
+    }
+
+    auto readNamedConstants = [](const Json& obj, GpuProgramParameters* params)
+    {
+        for (auto it = obj.begin(); it != obj.end(); ++it)
+        {
+            const Json& v = it.value();
+            if (!v.is_array()) continue;
+            std::vector<float> values;
+            for (const auto& f : v) values.push_back(f.get<float>());
+            if (values.size() == 1)
+                params->setNamedConstant(it.key(), values[0]);
+            else if (values.size() == 3)
+                params->setNamedConstant(it.key(), values[0], values[1], values[2]);
+            else if (!values.empty())
+                params->setNamedConstant(it.key(), values.data(), values.size());
+        }
+    };
+
+    if (pj.contains("vertex_constants") && pj["vertex_constants"].is_object())
+        readNamedConstants(pj["vertex_constants"], pass->getVertexProgramParameters());
+
+    if (pj.contains("fragment_constants") && pj["fragment_constants"].is_object())
+        readNamedConstants(pj["fragment_constants"], pass->getFragmentProgramParameters());
+
+    return true;
+}
+
+void writePass(Pass* pass, Json& pj)
+{
+    // Looked up by name via GpuProgramManager (always registered by the
+    // time a pass has a name at all) rather than pass->getVertexProgram(),
+    // which stays null until the pass's first render (see
+    // Pass::createGpuProgram()) - this way save() works right after load().
+    GpuProgram* vs = GpuProgramManager::getSingleton().getByName(pass->getVertexProgramName());
+    GpuProgram* fs = GpuProgramManager::getSingleton().getByName(pass->getFragmentProgramName());
+    writeProgram(pj["vertex_program"], pass->getVertexProgramName(), vs ? vs->getSourcePath() : std::string());
+    writeProgram(pj["fragment_program"], pass->getFragmentProgramName(), fs ? fs->getSourcePath() : std::string());
+
+    pj["depth_write"] = pass->getDepthWrite();
+    pj["depth_check"] = pass->getDepthCheck();
+    pj["depth_func"] = compareFuncToString(pass->getDepthFunc());
+    pj["cull_mode"] = cullModeToString(pass->getCullingMode());
+    pj["instancing"] = pass->getSupportsInstancing();
+
+    if (pass->getDepthBiasEnabled())
+    {
+        pj["depth_bias"]["factor"] = pass->getDepthBiasFactor();
+        pj["depth_bias"]["units"] = pass->getDepthBiasUnits();
+    }
+
+    if (pass->getBlendEnabled())
+    {
+        pj["blend"]["src"] = blendFactorToString(pass->getBlendSrc());
+        pj["blend"]["dst"] = blendFactorToString(pass->getBlendDst());
+    }
+
+    Json textures = Json::array();
+    for (const PassTextureUnit& tu : pass->getTextureUnits())
+    {
+        Json tj;
+        tj["unit"] = tu.unit;
+        tj["sampler"] = tu.samplerName;
+        // Texture name doubles as its source file path (see loadPass()).
+        tj["file"] = tu.texture ? tu.texture->getName() : std::string();
+        textures.push_back(tj);
+    }
+    pj["textures"] = textures;
+
+    auto writeAutoConstants = [](GpuProgramParameters* params, Json& out)
+    {
+        Json arr = Json::array();
+        for (const GpuProgramParameters::AutoConstantEntry& e : params->getAutoConstants())
+        {
+            Json aj;
+            aj["name"] = e.name;
+            aj["type"] = autoConstantToString(e.type);
+            if (e.type == ACT_LIGHT_POSITION || e.type == ACT_LIGHT_DIRECTION ||
+                e.type == ACT_LIGHT_DIFFUSE_COLOUR || e.type == ACT_LIGHT_ATTENUATION)
+                aj["index"] = e.index;
+            arr.push_back(aj);
+        }
+        out = arr;
+    };
+
+    auto writeNamedConstants = [](GpuProgramParameters* params, Json& out)
+    {
+        Json obj = Json::object();
+        for (const auto& kv : params->getFloatConstants())
+            obj[kv.first] = kv.second;
+        out = obj;
+    };
+
+    writeAutoConstants(pass->getVertexProgramParameters(), pj["vertex_auto_constants"]);
+    writeAutoConstants(pass->getFragmentProgramParameters(), pj["fragment_auto_constants"]);
+    writeNamedConstants(pass->getVertexProgramParameters(), pj["vertex_constants"]);
+    writeNamedConstants(pass->getFragmentProgramParameters(), pj["fragment_constants"]);
+}
+
+} // namespace
+
+Material* MaterialSerializer::load(const std::string& path)
+{
+    std::string text = FileSystem::getSingleton().readText(path);
+    if (text.empty())
+    {
+        Log::error("MaterialSerializer: failed to read '%s'", path.c_str());
+        return nullptr;
+    }
+
+    Json root;
+    try
+    {
+        root = Json::parse(text);
+    }
+    catch (const std::exception& e)
+    {
+        Log::error("MaterialSerializer: failed to parse '%s': %s", path.c_str(), e.what());
+        return nullptr;
+    }
+
+    std::string name = root.value("name", std::string());
+    if (name.empty())
+    {
+        Log::error("MaterialSerializer: '%s' has no 'name'", path.c_str());
+        return nullptr;
+    }
+
+    Material* existing = MaterialManager::getSingleton().getByName(name);
+    if (existing) return existing;
+
+    Material* mat = MaterialManager::getSingleton().create(name);
+    mat->setCastShadows(root.value("cast_shadows", true));
+    mat->setReceiveShadows(root.value("receive_shadows", true));
+    mat->createTechnique();
+
+    if (!root.contains("passes") || !root["passes"].is_array() || root["passes"].empty())
+    {
+        Log::error("MaterialSerializer: '%s' has no passes", path.c_str());
+        MaterialManager::getSingleton().remove(name);
+        return nullptr;
+    }
+
+    for (const auto& pj : root["passes"])
+    {
+        if (!loadPass(mat, pj))
+        {
+            MaterialManager::getSingleton().remove(name);
+            return nullptr;
+        }
+    }
+
+    return mat;
+}
+
+bool MaterialSerializer::save(const Material& material, const std::string& path)
+{
+    Json root;
+    root["name"] = material.getName();
+    root["cast_shadows"] = material.getCastShadows();
+    root["receive_shadows"] = material.getReceiveShadows();
+
+    Json passes = Json::array();
+    if (material.getTechnique())
+    {
+        for (Pass* pass : material.getTechnique()->getPasses())
+        {
+            Json pj;
+            writePass(pass, pj);
+            passes.push_back(pj);
+        }
+    }
+    root["passes"] = passes;
+
+    std::string text = root.dump(2);
+    if (!FileSystem::getSingleton().writeText(path, text))
+    {
+        Log::error("MaterialSerializer: failed to write '%s'", path.c_str());
+        return false;
+    }
+    return true;
+}
+
+} // namespace Scene
+} // namespace Aurora

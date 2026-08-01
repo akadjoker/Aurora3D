@@ -5,6 +5,7 @@
 #define __GLStateCacheManager_H__
 
 #include "Aurora/OpenGL.h"
+#include <cstddef>
 #include <map>
 
 namespace Aurora
@@ -33,6 +34,13 @@ public:
     // Drop any cached binding that references this texture id (Ogre parity).
     void invalidateStateForTexture(GLuint texture);
 
+    // Counts real glUseProgram/glBindTexture calls (i.e. actual switches,
+    // not every request - that's the whole point of this cache). For a
+    // stats HUD; reset once per frame.
+    size_t getProgramSwitches() const { return mProgramSwitches; }
+    size_t getTextureSwitches() const { return mTextureSwitches; }
+    void resetSwitchCounters() { mProgramSwitches = 0; mTextureSwitches = 0; }
+
     // Framebuffer / renderbuffer state (Ogre GL3Plus parity).
     void bindGLFrameBuffer(GLenum target, GLuint fbo);
     void deleteGLFrameBuffer(GLenum target, GLuint fbo);
@@ -47,6 +55,8 @@ public:
     void setGLScissor(GLint x, GLint y, GLsizei width, GLsizei height);
     void setDepthMask(bool enabled);
     void setDepthTest(bool enabled);
+    void setDepthFunc(GLenum func);
+    void setPolygonOffset(bool enabled, float factor = 0.0f, float units = 0.0f);
     void setCullFace(bool enabled);
     void setCullFaceMode(GLenum mode);
     void setBlend(bool enabled);
@@ -61,6 +71,10 @@ public:
 private:
     GLStateCacheManager() {}
 
+    bool mInitialized = false;
+    size_t mProgramSwitches = 0;
+    size_t mTextureSwitches = 0;
+
     GLuint mBoundVertexArray;
     GLuint mBoundProgram;
     std::map<GLenum, GLuint> mBoundBuffers;
@@ -73,6 +87,10 @@ private:
     GLint mScissor[4];
     bool mDepthMask;
     bool mDepthTest;
+    GLenum mDepthFunc;
+    bool mPolygonOffset;
+    float mPolygonOffsetFactor;
+    float mPolygonOffsetUnits;
     bool mCullFace;
     GLenum mCullFaceMode;
     bool mBlend;

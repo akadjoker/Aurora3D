@@ -4,6 +4,9 @@ project(Aurora)
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Every executable target lands in <repo root>/bin, regardless of build dir.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
+
 # Default to Debug if no build type was specified.
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
@@ -22,6 +25,8 @@ endif()
 find_package(SDL2 REQUIRED)
 find_package(OpenGL REQUIRED)
 
+set(CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Core)
+set(CORE_INCLUDE_DIR ${CORE_DIR}/include)
 set(RENDER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Render)
 set(RENDER_INCLUDE_DIR ${RENDER_DIR}/include)
 set(PLATFORM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Platform)
@@ -31,6 +36,7 @@ set(GLM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/extern/glm)
 set(MINIZ_DIR ${CMAKE_CURRENT_SOURCE_DIR}/extern/miniz)
 
 include_directories(
+    ${CORE_INCLUDE_DIR}
     ${RENDER_INCLUDE_DIR}
     ${GLAD_DIR}
     ${GLM_DIR}
@@ -38,13 +44,29 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/extern
 )
 
+# AuroraCore - engine-wide utilities with no OpenGL/SDL dependency (byte
+# buffers, file/archive I/O, logging). Everything else (Aurora, AuroraScene,
+# AuroraPlatform) builds on top of this.
+add_library(AuroraCore STATIC
+    ${CORE_DIR}/src/Log.cpp
+    ${CORE_DIR}/src/ByteArray.cpp
+    ${CORE_DIR}/src/FileSystem.cpp
+    ${CORE_DIR}/src/ZipArchive.cpp
+    ${MINIZ_DIR}/miniz.c
+)
+target_include_directories(AuroraCore PUBLIC ${CORE_INCLUDE_DIR})
+
+add_executable(ByteArraySmokeTest
+    ${CORE_DIR}/tests/bytearray_smoke_test.cpp
+)
+target_link_libraries(ByteArraySmokeTest AuroraCore)
+
 # Aurora render library - pure OpenGL, knows nothing about SDL/windowing.
 set(RENDER_SOURCES
     ${RENDER_DIR}/src/HardwareBuffer.cpp
     ${RENDER_DIR}/src/VertexDeclaration.cpp
     ${RENDER_DIR}/src/VertexData.cpp
     ${RENDER_DIR}/src/Mesh.cpp
-    ${RENDER_DIR}/src/MeshUtils.cpp
     ${RENDER_DIR}/src/GpuProgram.cpp
     ${RENDER_DIR}/src/Texture.cpp
     ${RENDER_DIR}/src/HardwareOcclusionQuery.cpp
@@ -62,12 +84,8 @@ set(RENDER_SOURCES
     ${RENDER_DIR}/src/RenderPipeline.cpp
     ${RENDER_DIR}/src/PostProcess.cpp
     ${RENDER_DIR}/src/ShadowVolume.cpp
-    ${RENDER_DIR}/src/FileSystem.cpp
-    ${RENDER_DIR}/src/ZipArchive.cpp
-    ${RENDER_DIR}/src/Log.cpp
     ${RENDER_DIR}/src/Batch.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/extern/glad/glad.c
-    ${MINIZ_DIR}/miniz.c
 )
 
 add_library(Aurora STATIC ${RENDER_SOURCES})
@@ -75,6 +93,7 @@ add_library(Aurora STATIC ${RENDER_SOURCES})
 target_compile_definitions(Aurora PRIVATE AURORA_GL_DESKTOP)
 
 target_link_libraries(Aurora
+    AuroraCore
     ${OPENGL_LIBRARIES}
     dl
 )
@@ -84,6 +103,7 @@ add_library(AuroraPlatform STATIC
     ${PLATFORM_DIR}/src/SDL/SDLPlatformWindow.cpp
     ${PLATFORM_DIR}/src/SDL/Input.cpp
     ${PLATFORM_DIR}/src/SDL/SDLFileSystem.cpp
+    ${PLATFORM_DIR}/src/SDL/Timer.cpp
     ${PLATFORM_DIR}/src/WindowRenderTarget.cpp
 )
 
@@ -98,7 +118,85 @@ target_link_libraries(AuroraPlatform
 )
 target_include_directories(AuroraPlatform PRIVATE ${SDL2_INCLUDE_DIRS})
 
- 
+# AuroraUI library - immediate-mode GUI, renders via BatchRenderer.
+set(UI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/GUI)
+set(UI_INCLUDE_DIR ${UI_DIR}/include)
+
+set(UI_SOURCES
+    ${UI_DIR}/src/Element.cpp
+    ${UI_DIR}/src/Environment.cpp
+    ${UI_DIR}/src/Skin.cpp
+    ${UI_DIR}/src/Font.cpp
+    ${UI_DIR}/src/BitmapFont.cpp
+    ${UI_DIR}/src/Widgets/Button.cpp
+    ${UI_DIR}/src/Widgets/StaticText.cpp
+    ${UI_DIR}/src/Widgets/CheckBox.cpp
+    ${UI_DIR}/src/Widgets/Window.cpp
+    ${UI_DIR}/src/Widgets/ScrollBar.cpp
+    ${UI_DIR}/src/Widgets/ListBox.cpp
+    ${UI_DIR}/src/Widgets/ComboBox.cpp
+)
+
+add_library(AuroraUI STATIC ${UI_SOURCES})
+target_include_directories(AuroraUI PUBLIC ${UI_INCLUDE_DIR})
+target_link_libraries(AuroraUI Aurora)
+
+# AuroraScene - GameObject/Component graph, camera, mesh loading. Also pulls
+# in AuroraPlatform's Input (FreeFlyComponent/OrbitComponent poll it directly
+# every onUpdate()) - the one deliberate exception to every other module here
+# staying window/SDL-free.
+set(SCENE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Scene)
+add_library(AuroraScene STATIC
+    ${SCENE_DIR}/src/Component.cpp
+    ${SCENE_DIR}/src/GameObject.cpp
+    ${SCENE_DIR}/src/Components/CameraComponent.cpp
+    ${SCENE_DIR}/src/Components/LightComponent.cpp
+    ${SCENE_DIR}/src/Components/MeshRenderer.cpp
+    ${SCENE_DIR}/src/Components/MeshBatchComponent.cpp
+    ${SCENE_DIR}/src/Components/ShadowVolumeComponent.cpp
+    ${SCENE_DIR}/src/Components/FreeFlyComponent.cpp
+    ${SCENE_DIR}/src/Components/OrbitComponent.cpp
+    ${SCENE_DIR}/src/Components/FpsComponent.cpp
+    ${SCENE_DIR}/src/Components/MayaComponent.cpp
+    ${SCENE_DIR}/src/MeshManager.cpp
+    ${SCENE_DIR}/src/MeshUtils.cpp
+    ${SCENE_DIR}/src/Loaders/OgreMeshReader.cpp
+    ${SCENE_DIR}/src/Primitives/MeshPrimitives.cpp
+    ${SCENE_DIR}/src/Scene.cpp
+    ${SCENE_DIR}/src/SceneOctree.cpp
+    ${SCENE_DIR}/src/SceneSerializer.cpp
+    ${SCENE_DIR}/src/MaterialSerializer.cpp
+)
+target_include_directories(AuroraScene PUBLIC
+    ${SCENE_DIR}/include
+    ${PLATFORM_INCLUDE_DIR}
+    ${SDL2_INCLUDE_DIRS}
+)
+target_include_directories(AuroraScene PRIVATE
+    ${SCENE_DIR}/src
+)
+target_link_libraries(AuroraScene Aurora AuroraPlatform)
+
+# Component subclasses self-register with ComponentTypeRegistry via a static
+# initializer in their own .cpp (AURORA_REGISTER_COMPONENT, see
+# ComponentRegistration.h) - the whole point being that adding a new
+# component never touches a central list. Static libraries only pull in the
+# .o files that resolve some other symbol reference though, so a component
+# only ever used through inline header calls (no out-of-line symbol any demo
+# references) gets silently dropped, registrar and all. --whole-archive
+# forces every AuroraScene .o (and therefore every registrar) into the link
+# regardless, which is what makes the self-registration actually reliable.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(AURORA_SCENE_WHOLE_ARCHIVE -Wl,--whole-archive AuroraScene -Wl,--no-whole-archive)
+else()
+    set(AURORA_SCENE_WHOLE_ARCHIVE AuroraScene)
+endif()
+
+add_executable(SceneSmokeTest
+    ${SCENE_DIR}/tests/scene_smoke_test.cpp
+)
+target_link_libraries(SceneSmokeTest ${AURORA_SCENE_WHOLE_ARCHIVE} Aurora)
+
 set(DEMO_COMMON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/Common)
 add_library(AuroraDemoCommon STATIC
     ${DEMO_COMMON_DIR}/src/CameraMan.cpp
@@ -109,34 +207,10 @@ target_include_directories(AuroraDemoCommon PUBLIC
 )
 target_link_libraries(AuroraDemoCommon Aurora AuroraPlatform)
 
-# Grass demo
-set(GRASS_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/Grass)
-add_executable(GrassDemo
-    ${GRASS_DEMO_DIR}/src/main.cpp
-    ${GRASS_DEMO_DIR}/src/GrassApp.cpp
-)
-
-target_include_directories(GrassDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-
-target_link_libraries(GrassDemo Aurora AuroraPlatform AuroraDemoCommon)
-
-# Copy shaders to the demo build directory
-add_custom_command(TARGET GrassDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${GRASS_DEMO_DIR}/shaders $<TARGET_FILE_DIR:GrassDemo>/shaders
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${GRASS_DEMO_DIR}/textures $<TARGET_FILE_DIR:GrassDemo>/textures
-)
-
-# Optional: install engine + demo
+# Optional: install engine
 if(AURORA_INSTALL)
     install(TARGETS Aurora ARCHIVE DESTINATION lib)
-    install(TARGETS GrassDemo RUNTIME DESTINATION bin)
     install(DIRECTORY ${RENDER_INCLUDE_DIR}/Aurora DESTINATION include)
-    install(DIRECTORY ${GRASS_DEMO_DIR}/shaders DESTINATION bin)
 endif()
 
 # BatchTest demo - exercises BatchRenderer: 3D grid/shapes + 2D HUD
@@ -150,181 +224,50 @@ target_include_directories(BatchTest PRIVATE
 )
 target_link_libraries(BatchTest Aurora AuroraPlatform AuroraDemoCommon)
 
-# MeshAttribsTest demo - sanity-checks VES_BLEND_WEIGHTS/VES_BLEND_INDICES
-# coexisting with every other vertex semantic in the render pipeline.
-set(MESHATTRIBSTEST_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/MeshAttribsTest)
-add_executable(MeshAttribsTest
-    ${MESHATTRIBSTEST_DEMO_DIR}/src/main.cpp
+# GUIDemo - first test of Aurora::UI
+set(GUI_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/GUI)
+add_executable(GUIDemo
+    ${GUI_DEMO_DIR}/src/main.cpp
 )
-target_include_directories(MeshAttribsTest PRIVATE
+target_include_directories(GUIDemo PRIVATE
     ${PLATFORM_DIR}/src/SDL
     ${SDL2_INCLUDE_DIRS}
 )
-target_link_libraries(MeshAttribsTest Aurora AuroraPlatform AuroraDemoCommon)
+target_link_libraries(GUIDemo Aurora AuroraPlatform AuroraUI)
 
-# MirrorPoolDemo - RenderTexture + projective texturing reflection
-set(MIRRORPOOL_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/MirrorPool)
-add_executable(MirrorPoolDemo
-    ${MIRRORPOOL_DEMO_DIR}/src/main.cpp
+# scene_demo_basics - runtime smoke test for GameObject/Component/Scene
+set(SCENEDEMOBASICS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/SceneDemoBasics)
+add_executable(scene_demo_basics
+    ${SCENEDEMOBASICS_DIR}/src/main.cpp
 )
-target_include_directories(MirrorPoolDemo PRIVATE
+target_include_directories(scene_demo_basics PRIVATE
     ${PLATFORM_DIR}/src/SDL
     ${SDL2_INCLUDE_DIRS}
 )
-target_link_libraries(MirrorPoolDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET MirrorPoolDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${MIRRORPOOL_DEMO_DIR}/shaders $<TARGET_FILE_DIR:MirrorPoolDemo>/shaders
-)
+target_link_libraries(scene_demo_basics Aurora AuroraPlatform AuroraScene)
 
-# MirrorRTTDemo - RenderTexture as a security-camera monitor
-set(MIRRORRTT_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/MirrorRTT)
-add_executable(MirrorRTTDemo
-    ${MIRRORRTT_DEMO_DIR}/src/main.cpp
+# SceneSerializeDemo - proves SceneSerializer (GameObject/Component -> JSON
+# and back) by building a scene in code, saving it, then rendering a second
+# Scene reloaded purely from that saved file.
+set(SCENESERIALIZEDEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/SceneSerializeDemo)
+add_executable(SceneSerializeDemo
+    ${SCENESERIALIZEDEMO_DIR}/src/main.cpp
 )
-target_include_directories(MirrorRTTDemo PRIVATE
+target_include_directories(SceneSerializeDemo PRIVATE
     ${PLATFORM_DIR}/src/SDL
     ${SDL2_INCLUDE_DIRS}
 )
-target_link_libraries(MirrorRTTDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET MirrorRTTDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${MIRRORRTT_DEMO_DIR}/shaders $<TARGET_FILE_DIR:MirrorRTTDemo>/shaders
-)
+target_link_libraries(SceneSerializeDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
 
-# ShadowLightDemo - Light + shadow mapping via depth RenderTexture
-set(SHADOWLIGHT_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/ShadowLight)
-add_executable(ShadowLightDemo
-    ${SHADOWLIGHT_DEMO_DIR}/src/main.cpp
+# ShadowsDemo - Ogre's Samples/Shadows scene (column grid + Athene) with
+# real GPU-extruded stencil shadow volumes, materials/shaders loaded as
+# assets, and Scene-based frustum culling.
+set(SHADOWSDEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/ShadowsDemo)
+add_executable(ShadowsDemo
+    ${SHADOWSDEMO_DIR}/src/main.cpp
 )
-target_include_directories(ShadowLightDemo PRIVATE
+target_include_directories(ShadowsDemo PRIVATE
     ${PLATFORM_DIR}/src/SDL
     ${SDL2_INCLUDE_DIRS}
 )
-target_link_libraries(ShadowLightDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET ShadowLightDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${SHADOWLIGHT_DEMO_DIR}/shaders $<TARGET_FILE_DIR:ShadowLightDemo>/shaders
-)
-
-# PortalOcclusionDemo - HardwareOcclusionQuery
-set(PORTALOCCLUSION_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/PortalOcclusion)
-add_executable(PortalOcclusionDemo
-    ${PORTALOCCLUSION_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(PortalOcclusionDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(PortalOcclusionDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET PortalOcclusionDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${PORTALOCCLUSION_DEMO_DIR}/shaders $<TARGET_FILE_DIR:PortalOcclusionDemo>/shaders
-)
-
-# StainedGlassDemo - RenderQueue + multi-pass transparent materials
-set(STAINEDGLASS_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/StainedGlass)
-add_executable(StainedGlassDemo
-    ${STAINEDGLASS_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(StainedGlassDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(StainedGlassDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET StainedGlassDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${STAINEDGLASS_DEMO_DIR}/shaders $<TARGET_FILE_DIR:StainedGlassDemo>/shaders
-)
-
-# InstancingGrassDemo - RenderSystem::renderSubMeshInstanced() stress test
-set(INSTANCINGGRASS_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/InstancingGrass)
-add_executable(InstancingGrassDemo
-    ${INSTANCINGGRASS_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(InstancingGrassDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(InstancingGrassDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET InstancingGrassDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${INSTANCINGGRASS_DEMO_DIR}/shaders $<TARGET_FILE_DIR:InstancingGrassDemo>/shaders
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${INSTANCINGGRASS_DEMO_DIR}/textures $<TARGET_FILE_DIR:InstancingGrassDemo>/textures
-)
-
-# ManyLightsDemo - real Aurora::Light / ACT_LIGHT_* auto-constant stress test
-set(MANYLIGHTS_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/ManyLights)
-add_executable(ManyLightsDemo
-    ${MANYLIGHTS_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(ManyLightsDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(ManyLightsDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET ManyLightsDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${MANYLIGHTS_DEMO_DIR}/shaders $<TARGET_FILE_DIR:ManyLightsDemo>/shaders
-)
-
-# PipelineCompareDemo - ForwardPipeline vs DeferredPipeline, live toggle
-set(PIPELINECOMPARE_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/PipelineCompare)
-add_executable(PipelineCompareDemo
-    ${PIPELINECOMPARE_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(PipelineCompareDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(PipelineCompareDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET PipelineCompareDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${PIPELINECOMPARE_DEMO_DIR}/shaders $<TARGET_FILE_DIR:PipelineCompareDemo>/shaders
-)
-
-# LightShaftsDemo - GPU Gems 3 god rays via radial blur from occluder mask
-set(LIGHTSHAFTS_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/LightShafts)
-add_executable(LightShaftsDemo
-    ${LIGHTSHAFTS_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(LightShaftsDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(LightShaftsDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET LightShaftsDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${LIGHTSHAFTS_DEMO_DIR}/shaders $<TARGET_FILE_DIR:LightShaftsDemo>/shaders
-)
-
-# NormalMapDemo - tangent-space normal mapping, exercises generateTangents() + TBN shader path
-set(NORMALMAP_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/NormalMap)
-add_executable(NormalMapDemo
-    ${NORMALMAP_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(NormalMapDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(NormalMapDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET NormalMapDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${NORMALMAP_DEMO_DIR}/shaders $<TARGET_FILE_DIR:NormalMapDemo>/shaders
-)
-
-# StencilShadowDemo - CPU shadow volumes + z-pass stencil algorithm
-set(STENCILSHADOW_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/StencilShadow)
-add_executable(StencilShadowDemo
-    ${STENCILSHADOW_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(StencilShadowDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(StencilShadowDemo Aurora AuroraPlatform AuroraDemoCommon)
-add_custom_command(TARGET StencilShadowDemo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-    ${STENCILSHADOW_DEMO_DIR}/shaders $<TARGET_FILE_DIR:StencilShadowDemo>/shaders
-)
+target_link_libraries(ShadowsDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})

@@ -204,7 +204,8 @@ int ShadowEdgeList::buildVolume(const Vec3& lightModelSpace, float extrudeDistan
 }
 
 int ShadowEdgeList::buildVolumeGPU(const Vec3& lightModelSpace,
-                                    std::vector<Vec4>& outVerts)
+                                    std::vector<Vec4>& outVerts,
+                                    bool zfail)
 {
     outVerts.clear();
 
@@ -227,12 +228,20 @@ int ShadowEdgeList::buildVolumeGPU(const Vec3& lightModelSpace,
                                  : (Vec3::Dot(e.n1, lightModelSpace - p0) > 0.0f);
         if (lit0 == lit1 && !e.degenerate) continue;
 
-        // Quad: near edge (w=1) + far edge (w=0), CCW from lit side
+        // Quad: near edge (w=1) + far edge (w=0). The edge is stored in tri0's
+        // traversal order, which is CCW seen from outside the mesh; sweeping it
+        // in that same order away from the light yields a quad whose normal
+        // points INTO the volume, i.e. the opposite of the caps (which inherit
+        // the mesh's outward winding). Mixing the two made z-fail count front
+        // and back faces with the wrong sign - the stencil went negative, which
+        // a closed volume can never do with the camera outside it, and casters
+        // came out flagged as shadowing themselves. Sweep the edge backwards so
+        // the walls face outward like the caps do.
         Vec4 A, B, C, D;
         if (lit0) {
-            A = Vec4(p0, 1); B = Vec4(p1, 1); C = Vec4(p1, 0); D = Vec4(p0, 0);
-        } else {
             A = Vec4(p1, 1); B = Vec4(p0, 1); C = Vec4(p0, 0); D = Vec4(p1, 0);
+        } else {
+            A = Vec4(p0, 1); B = Vec4(p1, 1); C = Vec4(p1, 0); D = Vec4(p0, 0);
         }
         outVerts.push_back(A); outVerts.push_back(B); outVerts.push_back(C);
         outVerts.push_back(A); outVerts.push_back(C); outVerts.push_back(D);
@@ -240,6 +249,11 @@ int ShadowEdgeList::buildVolumeGPU(const Vec3& lightModelSpace,
 
     // --- Light cap (lit triangles with w=1, closes near end toward light) ---
     // --- Dark cap  (lit triangles with w=0, reversed winding, closes far end) ---
+    // z-pass needs neither: it counts crossings in front of the fragment, so
+    // an open-ended volume is fine, and skipping the light cap also skips the
+    // coplanar-with-the-caster depth tie that z-fail has to fight.
+    if (!zfail) return (int)outVerts.size();
+
     for (size_t t = 0; t < mTris.size(); ++t)
     {
         if (!litFace[t]) continue;

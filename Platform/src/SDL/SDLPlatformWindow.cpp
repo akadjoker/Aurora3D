@@ -9,6 +9,12 @@
 #include "SDLFileSystem.h"
 #include <SDL.h>
 
+extern "C" const char *__lsan_default_suppressions()
+{
+    return "leak:libSDL2\n"
+           "leak:SDL_DBus\n";
+}
+
 namespace Aurora
 {
 namespace Platform

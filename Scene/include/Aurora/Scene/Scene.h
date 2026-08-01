@@ -1,0 +1,226 @@
+#ifndef __Aurora_Scene_Scene_H__
+#define __Aurora_Scene_Scene_H__
+
+#include "Aurora/Scene/GameObject.h"
+#include "Aurora/Scene/Components/CameraComponent.h"
+#include "Aurora/Scene/Components/MeshRenderer.h"
+#include "Aurora/Scene/Components/MeshBatchComponent.h"
+#include "Aurora/Scene/Components/LightComponent.h"
+#include "Aurora/Scene/Components/ShadowVolumeComponent.h"
+#include "Aurora/Scene/SceneOctree.h"
+#include "Aurora/RenderQueue.h"
+#include <vector>
+
+namespace Aurora
+{
+
+    class RenderSystem;
+    class BatchRenderer;
+    class Mesh;
+    class HardwareVertexBuffer;
+    class Light;
+
+    namespace Scene
+    {
+
+ 
+        class Scene
+        {
+        public:
+            Scene();
+            ~Scene();
+
+            GameObject *create(const std::string &name = "", GameObject *parent = nullptr);
+
+ 
+            void destroy(GameObject *go);
+
+            void setActiveCamera(CameraComponent *cam) { mActiveCamera = cam; }
+            CameraComponent *getActiveCamera() const { return mActiveCamera; }
+
+            // Depth-first search over the whole tree (every top-level object
+            // and its descendants). Returns the first match, or null.
+            GameObject *findByName(const std::string &name) const;
+            GameObject *findByTag(const std::string &tag) const;
+ 
+            std::vector<GameObject *> findAllByTag(const std::string &tag) const;
+
+            void update(float dt);
+
+            // Off by default - only worth it once a scene has enough
+            // objects that the plain per-frame GameObject walk actually
+            // shows up in a profile. Static geometry only: rebuildOctree()
+            // snapshots whatever's in the tree right now; moving/adding/
+            // removing GameObjects afterward needs another explicit
+            // rebuildOctree() call - there's no live tracking.
+            void setUseOctree(bool use) { mUseOctree = use; }
+            bool getUseOctree() const { return mUseOctree; }
+            void rebuildOctree() { mOctree.build(mGameObjects); }
+
+            // Culls against the active camera, fills a RenderQueue and hands
+            // it to rs.renderQueue() - whichever RenderPipeline the demo set
+            // via rs.setRenderPipeline() (forward/deferred/...) does the
+            // actual drawing. The Scene never picks a pipeline itself; that
+            // choice belongs to the demo.
+            int render(RenderSystem &rs, float aspect, int *outTotal = nullptr);
+
+ 
+            void setDebugBatch(BatchRenderer *batch) { mDebugBatch = batch; }
+            void setShowGrid(bool show) { mShowGrid = show; }
+            bool getShowGrid() const { return mShowGrid; }
+            void setGridSize(int slices, float spacing) { mGridSlices = slices; mGridSpacing = spacing; }
+
+            // Draws every octree node's bounds (blue) - lets you see the
+            // actual space partitioning. No-op if the octree hasn't been
+            // built (see rebuildOctree()), independent of setUseOctree() so
+            // you can inspect the tree without culling through it.
+            void setShowOctree(bool show) { mShowOctree = show; }
+            bool getShowOctree() const { return mShowOctree; }
+
+            // Off by default: GLStateCacheManager already skips redundant
+            // glUseProgram calls, so sorting the opaque queue by material ID
+            // rarely helps.  Enable it when many distinct shader families
+            // (water, shadow, transparent, ...) start interleaving badly.
+            void setSortOpaque(bool sort) { mSortOpaque = sort; }
+            bool getSortOpaque() const { return mSortOpaque; }
+
+            void renderDebug(float aspect);
+
+            // Extrudes and draws every ShadowVolumeComponent-carrying
+            // GameObject's shadow volume toward/away from lightWorldPos,
+            // using 'shadowMat' (its vertex shader must read the GPU
+            // extrusion convention from ShadowVolume.h - w=1 keep / w=0
+            // extrude to infinity, e.g. sv.vert). Pure geometry submission:
+            // callers set up stencil/depth/colour state and pick which
+            // material to draw the ambient/lit passes with themselves (see
+            // the class comment on ShadowVolumeComponent for why that
+            // orchestration doesn't belong here). zfail selects which of
+            // ShadowEdgeList::buildVolumeGPU()'s two extrusion variants to
+            // build (closed volume vs side-walls-only - see that header).
+            void renderShadowVolumes(RenderSystem &rs, const Vec3 &lightWorldPos, Material *shadowMat, bool zfail = true);
+
+            // Full stencil-shadow scene render: ambient pass (every
+            // MeshRenderer's main material, once) then, per light, shadow
+            // volumes into the stencil buffer followed by an additively
+            // blended lit pass (every MeshRenderer's getLitMaterial(), where
+            // set - see MeshRenderer::setLitMaterial()). Clears colour/
+            // depth/stencil and sets proj/view itself; restores stencil
+            // test off / depth+colour write on when done. This is the
+            // classic multi-pass stencil-shadow technique in one call - a
+            // demo just builds the projection (Mat4::PerspectiveInfinite,
+            // required for the volumes' infinite extrusion), everything
+            // else, including which lights to shadow, lives here. Lights
+            // are every active LightComponent found in the tree (same as
+            // the normal render() path), not a parameter - a light is a
+            // GameObject in the Scene like everything else, and animating
+            // one (e.g. an orbiting light) means moving its GameObject,
+            // not holding a separate raw Light* alongside the Scene.
+
+            // Which of the three passes actually run. Disabling one is how
+            // you tell whose output is wrong when the composite looks
+            // broken: AMBIENT alone shows the base (unlit) render, LIT
+            // without STENCIL shows full lighting with no shadowing at all,
+            // and re-enabling STENCIL shows what the volumes actually
+            // masked off.
+            enum ShadowPass : uint32_t
+            {
+                SHADOW_PASS_AMBIENT = 1u << 0,
+                SHADOW_PASS_STENCIL = 1u << 1,
+                SHADOW_PASS_LIT     = 1u << 2,
+                SHADOW_PASS_ALL     = SHADOW_PASS_AMBIENT | SHADOW_PASS_STENCIL | SHADOW_PASS_LIT
+            };
+            void setShadowPassMask(uint32_t mask) { mShadowPassMask = mask; }
+            uint32_t getShadowPassMask() const { return mShadowPassMask; }
+
+            // Per-pass draw counts from the last renderShadowed() call - a
+            // pass drawing 0 when it shouldn't be is the fastest way to see
+            // which stage dropped its geometry.
+            struct ShadowStats
+            {
+                int lights = 0;
+                int ambientDraws = 0;
+                int volumeDraws = 0;
+                int litDraws = 0;
+            };
+            const ShadowStats &getShadowStats() const { return mShadowStats; }
+
+            int renderShadowed(RenderSystem &rs, const Mat4 &proj, const Mat4 &view,
+                                Material *shadowMat, bool zfail = true);
+
+            // Top-level GameObjects only (each owns its own children) -
+            // SceneSerializer::save() walks this to write the whole tree.
+            const std::vector<GameObject *> &getRootObjects() const { return mGameObjects; }
+
+        private:
+            void applyPendingRemoves();
+            void collectLightsRecursive(GameObject *go, RenderSystem &rs);
+
+            // Same LightComponent walk as collectLightsRecursive() (syncs
+            // Light position/direction from the owner's world transform
+            // first), but collects into a list instead of handing every
+            // light to rs.addLight() at once - renderShadowed() needs them
+            // one at a time, each with its own stencil pass.
+            void collectShadowLightsRecursive(GameObject *go, std::vector<Light *> &outLights);
+
+            // Lights + queueing in one tree walk instead of two separate
+            // ones (collectLightsRecursive + a queue-only walk) - used
+            // whenever the octree isn't active, which is the common case.
+            void collectAndQueueRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn, int &total);
+            void queueEntry(GameObject *go, int &drawn);
+
+            // MeshBatchComponent draws are issued directly against
+            // RenderSystem (instanced, not through mRenderQueue - see the
+            // component's own class comment) and never go through the
+            // octree - batches are few by design (that's the whole point),
+            // so a plain walk every frame is cheap.
+            void renderBatchesRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn, int &total);
+            void renderShadowVolumesRecursive(GameObject *go, RenderSystem &rs, const Vec3 &lightWorldPos, Material *shadowMat, bool zfail);
+
+            // Ambient pass = every MeshRenderer's normal material (getMaterial()).
+            // Lit pass = every MeshRenderer's getLitMaterial(), skipped where null.
+            // Frustum-culled the same way collectAndQueueRecursive() is.
+            void renderShadowedAmbientRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn);
+            void renderShadowedLitRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn);
+            void renderDebugRecursive(GameObject *go);
+            void drawOctreeRecursive(const SceneOctreeNode *node);
+
+            static GameObject *findByNameRecursive(GameObject *go, const std::string &name);
+            static GameObject *findByTagRecursive(GameObject *go, const std::string &tag);
+            static void findAllByTagRecursive(GameObject *go, const std::string &tag, std::vector<GameObject *> &out);
+
+            std::vector<GameObject *> mGameObjects; // top-level only, owning
+            CameraComponent *mActiveCamera = nullptr;
+            BatchRenderer *mDebugBatch = nullptr;
+            bool mShowGrid = false;
+            int mGridSlices = 50;
+            float mGridSpacing = 1.0f;
+            bool mShowOctree = false;
+            bool mSortOpaque = false;
+
+            RenderQueue mRenderQueue;
+            std::vector<GameObject *> mPendingRemove;
+
+            bool mUseOctree = false;
+            SceneOctree mOctree;
+
+            // Shared, engine-internal dynamic buffer every
+            // renderShadowVolumes() call re-uploads into - one caster's
+            // volume at a time, never registered with MeshManager (nobody
+            // outside Scene ever needs to name or look it up). Lazily
+            // created on first use so a Scene with no shadow casters never
+            // pays for it.
+            Mesh *mShadowVolumeMesh = nullptr;
+            SubMesh *mShadowVolumeSubMesh = nullptr;
+            HardwareVertexBuffer *mShadowVolumeBuffer = nullptr;
+            size_t mShadowVolumeCapacity = 0;
+            std::vector<Vec4> mShadowVolumeScratch;
+
+            uint32_t mShadowPassMask = SHADOW_PASS_ALL;
+            ShadowStats mShadowStats;
+            int mShadowVolumeDrawCount = 0; // accumulated by renderShadowVolumesRecursive
+        };
+
+    } // namespace Scene
+} // namespace Aurora
+
+#endif

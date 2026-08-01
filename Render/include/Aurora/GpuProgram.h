@@ -6,7 +6,6 @@
 #include "Aurora/Math.h"
 #include <string>
 #include <vector>
-#include <map>
 #include <unordered_map>
 
 namespace Aurora
@@ -36,6 +35,13 @@ public:
     const std::string& getName() const { return mName; }
     const std::string& getLog() const { return mLog; }
 
+    // Set only by GpuProgramManager::createProgramFromFile() - lets
+    // MaterialSerializer::save() write back the same "file" a material's
+    // JSON originally referenced. Empty for a program created directly from
+    // a source string (createProgram()).
+    const std::string& getSourcePath() const { return mSourcePath; }
+    void setSourcePath(const std::string& path) { mSourcePath = path; }
+
     // Release the GL shader; destructor never touches GL.
     void release();
 
@@ -46,6 +52,7 @@ private:
     GLuint mShader;
     bool mCompiled;
     std::string mLog;
+    std::string mSourcePath;
 };
 
 // Auto-constant identifiers: values the RenderSystem computes and uploads
@@ -107,7 +114,7 @@ public:
     void setNamedConstant(const std::string& name, float x, float y, float z);
     void setNamedConstant(const std::string& name, const float* m, size_t count);
 
-    const std::map<std::string, std::vector<float>>& getFloatConstants() const { return mFloatConstants; }
+    const std::unordered_map<std::string, std::vector<float>>& getFloatConstants() const { return mFloatConstants; }
 
     // Auto-constants: uniforms whose value the RenderSystem fills automatically
     // each draw (world/view/proj matrices, camera position, time, etc.) - the
@@ -127,7 +134,7 @@ public:
     const std::vector<AutoConstantEntry>& getAutoConstants() const { return mAutoConstants; }
 
 private:
-    std::map<std::string, std::vector<float>> mFloatConstants;
+    std::unordered_map<std::string, std::vector<float>> mFloatConstants;
     std::vector<AutoConstantEntry> mAutoConstants;
 };
 
@@ -188,19 +195,29 @@ public:
     ~GpuProgramManager();
 
     GpuProgram* createProgram(const std::string& name, const std::string& source, GpuProgram::Type type);
+
+    // Same as createProgram(), but reads the source from a file via
+    // FileSystem (so shader source lives as a real asset under
+    // assets/shaders/, not a C++ string literal). Returns the existing
+    // program if 'name' was already created/loaded.
+    GpuProgram* createProgramFromFile(const std::string& name, const std::string& path, GpuProgram::Type type);
+
     GpuProgram* getByName(const std::string& name) const;
     void remove(const std::string& name);
     void removeAll();
 
-    /** Linka vertex + fragment. Retorna nullptr se falhar. */
+    // Linked programs are cached by "vsName|fsName" (or "vsName|gsName|fsName")
+    // so every Pass/Material that references the same shader names shares one
+    // real GL program instead of each Pass linking (and leaking) its own -
+    // this is what keeps a scene with many materials but few distinct
+    // shaders down to a few real program switches, not one per material.
     LinkedProgram* linkProgram(GpuProgram* vertexProgram, GpuProgram* fragmentProgram);
-
-    /** Linka vertex + geometry + fragment. Retorna nullptr se falhar. */
     LinkedProgram* linkProgram(GpuProgram* vertexProgram, GpuProgram* geometryProgram, GpuProgram* fragmentProgram);
 
 private:
     GpuProgramManager() {}
-    std::map<std::string, GpuProgram*> mPrograms;
+    std::unordered_map<std::string, GpuProgram*> mPrograms;
+    std::unordered_map<std::string, LinkedProgram*> mLinkedPrograms;
 };
 
 } // namespace Aurora

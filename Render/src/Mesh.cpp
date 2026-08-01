@@ -108,9 +108,18 @@ BoundingBox SubMesh::getBoundingBox() const
 {
     std::vector<Vec3> positions;
     getPositions(positions);
-    BoundingBox box;
-    for (const Vec3& p : positions) box.Merge(p, p);
-    return box;
+    if (positions.empty()) return BoundingBox();
+
+    // Accumulate directly instead of BoundingBox::Merge(p, p): Merge treats
+    // a min==max box as "empty" and replaces rather than expands, so a
+    // point-by-point Merge loop only ever keeps the last vertex.
+    Vec3 mn = positions[0], mx = positions[0];
+    for (const Vec3& p : positions)
+    {
+        if (p.x < mn.x) mn.x = p.x; if (p.y < mn.y) mn.y = p.y; if (p.z < mn.z) mn.z = p.z;
+        if (p.x > mx.x) mx.x = p.x; if (p.y > mx.y) mx.y = p.y; if (p.z > mx.z) mx.z = p.z;
+    }
+    return BoundingBox(mn, mx);
 }
 
 BoundingBox Mesh::getBoundingBox() const
@@ -118,45 +127,6 @@ BoundingBox Mesh::getBoundingBox() const
     BoundingBox box;
     for (SubMesh* s : mSubMeshes) box.Merge(s->getBoundingBox());
     return box;
-}
-
-Mesh* MeshManager::createManual(const std::string& name)
-{
-    Mesh* m = new Mesh(name);
-    mMeshes[name] = m;
-    return m;
-}
-
-Mesh* MeshManager::getByName(const std::string& name) const
-{
-    auto it = mMeshes.find(name);
-    return (it != mMeshes.end()) ? it->second : nullptr;
-}
-
-void MeshManager::remove(const std::string& name)
-{
-    auto it = mMeshes.find(name);
-    if (it != mMeshes.end())
-    {
-        it->second->release();
-        delete it->second;
-        mMeshes.erase(it);
-    }
-}
-
-void MeshManager::removeAll()
-{
-    for (auto& kv : mMeshes)
-    {
-        kv.second->release();
-        delete kv.second;
-    }
-    mMeshes.clear();
-}
-
-MeshManager::~MeshManager()
-{
-    removeAll();
 }
 
 } // namespace Aurora
