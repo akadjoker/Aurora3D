@@ -14,10 +14,6 @@ CascadedShadowMap::CascadedShadowMap()
     : mArray(nullptr), mResolution(0), mNumCascades(0), mBlendBand(0.15f)
 {
     std::memset(mSplitDepthsViewSpace, 0, sizeof(mSplitDepthsViewSpace));
-    // Near cascades get the full 5x5 kernel, far ones step down - see the
-    // header comment on getPcfRadius/setPcfRadius.
-    for (int i = 0; i < MAX_CASCADES; ++i)
-        mPcfRadius[i] = (i < 2) ? 2 : 1;
 }
 
 CascadedShadowMap::~CascadedShadowMap()

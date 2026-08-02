@@ -74,18 +74,6 @@ public:
     float getBlendBandFraction() const { return mBlendBand; }
     void setBlendBandFraction(float f) { mBlendBand = f; }
 
-    // PCF tap radius per cascade (kernel is (2r+1)x(2r+1)). Defaults to a
-    // wide 5x5 (r=2) on the near cascades, where world-texel size is small
-    // enough that the extra taps actually buy visible softness, and a
-    // cheaper 3x3 (r=1) on the far ones, where a single texel already
-    // covers so much world space that more taps don't change the result -
-    // see feedback_csm_fit_algorithm / the "quality falls off with
-    // distance" discussion. Safe to tune per-cascade (unlike bias) because
-    // each cascade only ever samples its own array layer, so there's no
-    // cross-cascade agreement to break.
-    int getPcfRadius(int i) const { return mPcfRadius[i]; }
-    void setPcfRadius(int i, int r) { mPcfRadius[i] = r; }
-
 private:
     Texture* mArray;
     FrameBufferObject mFBO;
@@ -94,7 +82,6 @@ private:
     CascadeFitResult mCascades[MAX_CASCADES];
     float mSplitDepthsViewSpace[MAX_CASCADES + 1];
     float mBlendBand;
-    int mPcfRadius[MAX_CASCADES];
 };
 
 } // namespace Aurora

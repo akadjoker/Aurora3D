@@ -225,8 +225,6 @@ int main(int, char**)
     float lightAngle = 55.0f;
     bool showCascadeDebug = false;
     bool disableBlend = true;
-    int pcfMode = 2; // 0=dynamic per-cascade box, 1=constant 5x5 box, 2=Horde3D 5-tap rotated disk
-    const char* pcfModeNames[3] = {"dynamic-box", "constant-box", "horde3d-5tap"};
     Aurora::Scene::Scene::ShadowFitMode fitMode = Aurora::Scene::Scene::CSM_FIT_FOCUSED;
     const char* fitModeNames[2] = {"Simple", "Focused"};
 
@@ -240,7 +238,7 @@ int main(int, char**)
         return 1;
     hud.Resize(window.getWidth(), window.getHeight());
 
-    Log::info("PowerplantDemo: WASD+RMB fly, L: toggle light rotation, F5: cascade colour overlay, F6: toggle cascade blend, F7: cycle fit algorithm, F8: force constant-bound PCF kernel (perf A/B)");
+    Log::info("PowerplantDemo: WASD+RMB fly, L: toggle light rotation, F5: cascade colour overlay, F6: toggle cascade blend, F7: cycle fit algorithm");
 
     Aurora::Timer timer;
     while (window.isOpen())
@@ -258,11 +256,6 @@ int main(int, char**)
         {
             fitMode = static_cast<Aurora::Scene::Scene::ShadowFitMode>((static_cast<int>(fitMode) + 1) % 2);
             Log::info("PowerplantDemo: shadow fit mode = %s", fitModeNames[static_cast<int>(fitMode)]);
-        }
-        if (Input::IsKeyPressed(KEY_F8))
-        {
-            pcfMode = (pcfMode + 1) % 3;
-            Log::info("PowerplantDemo: PCF mode = %s", pcfModeNames[pcfMode]);
         }
         if (rotateLight) lightAngle += 6.0f * dt;
         fillLightAngle += 18.0f * dt;
@@ -290,7 +283,6 @@ int main(int, char**)
 
         float debugFlag = showCascadeDebug ? 1.0f : 0.0f;
         float disableBlendFlag = disableBlend ? 1.0f : 0.0f;
-        float pcfModeFlag = (float)pcfMode;
 
         for (auto& kv : materialsByName)
         {
@@ -306,7 +298,6 @@ int main(int, char**)
             fp->setNamedConstant("uFillLightRange", kFillLightRange);
             fp->setNamedConstant("uDebugShowCascades", debugFlag);
             fp->setNamedConstant("uCsmDisableBlend", disableBlendFlag);
-            fp->setNamedConstant("uCsmPcfMode", pcfModeFlag);
         }
 
         scene.render(rs, aspect);
@@ -323,11 +314,10 @@ int main(int, char**)
         hud.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)255, (unsigned char)255);
         char line[220];
         RenderSystem::FrameStats fs = rs.getFrameStats();
-        std::snprintf(line, sizeof(line), "FPS %.0f | drawcalls %zu | programs %zu | textures %zu | F5 cascades: %s | F6 blend: %s | F7 fit: %s | F8 PCF: %s",
+        std::snprintf(line, sizeof(line), "FPS %.0f | drawcalls %zu | programs %zu | textures %zu | F5 cascades: %s | F6 blend: %s | F7 fit: %s",
             (dt > 0.0f) ? 1.0f / dt : 0.0f, fs.drawCalls, fs.programSwitches, fs.textureSwitches,
             showCascadeDebug ? "ON" : "off", disableBlend ? "OFF" : "on",
-            fitModeNames[static_cast<int>(fitMode)],
-            pcfModeNames[pcfMode]);
+            fitModeNames[static_cast<int>(fitMode)]);
         hud.DrawText(5.0f, 10.0f, 16.0f, line);
         hud.EndFrame();
         hud.DrawRenderBatch();

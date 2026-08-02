@@ -318,9 +318,6 @@ void RenderSystem::uploadCameraUniforms()
 
             GLint splitLoc = mBoundProgram->getUniformLocation("uCsmSplitDepths" + idx);
             if (splitLoc >= 0) mBoundProgram->setUniform1f(splitLoc, mShadowMap->getSplitDepth(i));
-
-            GLint pcfLoc = mBoundProgram->getUniformLocation("uCsmPcfRadius" + idx);
-            if (pcfLoc >= 0) mBoundProgram->setUniform1i(pcfLoc, mShadowMap->getPcfRadius(i));
         }
         // One extra split-depth entry (splits has numCascades+1 boundaries).
         GLint lastSplitLoc = mBoundProgram->getUniformLocation(
