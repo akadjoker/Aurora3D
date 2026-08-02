@@ -162,7 +162,13 @@ public:
 
     // --- Por location (para uniforms per-frame: uProj, uView, uModel) ---
     void setUniformMat4(GLint loc, const Mat4& m) const;
+    // Uploads `count` consecutive Mat4s in one call (e.g. uBoneMatrices[0]'s
+    // location covers uBoneMatrices[0..count-1] - GLSL array uniforms are
+    // consecutive locations) - cheaper than one setUniformMat4() per bone.
+    void setUniformMat4Array(GLint loc, int count, const Mat4* matrices) const;
+    void setUniform4f(GLint loc, float x, float y, float z, float w) const;
     void setUniform3f(GLint loc, float x, float y, float z) const;
+    void setUniform2f(GLint loc, float x, float y) const;
     void setUniform1f(GLint loc, float v) const;
     void setUniform1i(GLint loc, int v) const;
 

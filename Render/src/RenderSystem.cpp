@@ -413,11 +413,101 @@ void RenderSystem::applyPass(Pass* pass)
         lp.attenLinear = l->getAttenuationLinear();
         lp.attenQuadratic = l->getAttenuationQuadratic();
         ++lightCount;
+
+        // Direct array upload for assets/shaders/forward_lighting.glsl's
+        // Aurora_EvaluateLights/Aurora_EvaluateSingleLight - bypasses the
+        // AutoConstantEntry/setNamedAutoConstant system above (which would
+        // need every material to register 8 uniforms per light attribute
+        // individually) in favour of the same pattern already used for the
+        // uCsm* shadow uniforms and uLightDir/uLightColour/uAmbient: direct
+        // getUniformLocation() + conditional upload, cheap (cached lookup,
+        // no-op for programs that don't declare the array) and needs zero
+        // per-material configuration. mLights here is "this draw call's
+        // lights" (see RenderPipeline's per-item clearLights()/addLight()),
+        // not necessarily every light in the scene - see forward_lighting.glsl.
+        std::string idx = "[" + std::to_string(lightCount - 1) + "]";
+        GLint posLoc = mBoundProgram->getUniformLocation("uLightPosition" + idx);
+        if (posLoc >= 0) mBoundProgram->setUniform3f(posLoc, lp.position.x, lp.position.y, lp.position.z);
+        GLint dirLoc2 = mBoundProgram->getUniformLocation("uLightDirection" + idx);
+        if (dirLoc2 >= 0) mBoundProgram->setUniform3f(dirLoc2, lp.direction.x, lp.direction.y, lp.direction.z);
+        GLint diffLoc = mBoundProgram->getUniformLocation("uLightDiffuse" + idx);
+        if (diffLoc >= 0) mBoundProgram->setUniform3f(diffLoc, lp.diffuse.x, lp.diffuse.y, lp.diffuse.z);
+        GLint specLoc = mBoundProgram->getUniformLocation("uLightSpecular" + idx);
+        if (specLoc >= 0)
+        {
+            const Vec3& s = l->getSpecularColour();
+            mBoundProgram->setUniform3f(specLoc, s.x, s.y, s.z);
+        }
+        GLint attenLoc = mBoundProgram->getUniformLocation("uLightAttenuation" + idx);
+        if (attenLoc >= 0) mBoundProgram->setUniform4f(attenLoc, lp.range, lp.attenConstant, lp.attenLinear, lp.attenQuadratic);
+        GLint typeLoc = mBoundProgram->getUniformLocation("uLightType" + idx);
+        if (typeLoc >= 0) mBoundProgram->setUniform1f(typeLoc, static_cast<float>(l->getType()));
+        GLint spotLoc = mBoundProgram->getUniformLocation("uLightSpotCos" + idx);
+        if (spotLoc >= 0)
+        {
+            float innerCos = std::cos(degToRad(l->getSpotlightInnerAngle()));
+            float outerCos = std::cos(degToRad(l->getSpotlightOuterAngle()));
+            mBoundProgram->setUniform2f(spotLoc, innerCos, outerCos);
+        }
     }
     src.lightCount = lightCount;
 
+    GLint countLoc = mBoundProgram->getUniformLocation("uLightCount");
+    if (countLoc >= 0) mBoundProgram->setUniform1i(countLoc, static_cast<int>(lightCount));
+
     mBoundProgram->bindAutoConstants(*pass->getVertexProgramParameters(), src);
     mBoundProgram->bindAutoConstants(*pass->getFragmentProgramParameters(), src);
+
+    // Scene-owned sun + ambient (see Scene::getSunLight()/getAmbientColour(),
+    // RenderSystem::setSunLight()) - plain named uniforms (not the indexed
+    // ACT_LIGHT_* array) since there's always exactly one sun, matching the
+    // uLightDir/uLightColour/uAmbient names every material shader already
+    // declares. Cheap no-op for programs that don't declare them (cached
+    // uniform-location lookup, same as everything else in this function).
+    if (mSunLight)
+    {
+        GLint dirLoc = mBoundProgram->getUniformLocation("uLightDir");
+        if (dirLoc >= 0)
+        {
+            const Vec3& d = mSunLight->getDirection();
+            mBoundProgram->setUniform3f(dirLoc, d.x, d.y, d.z);
+        }
+        GLint colLoc = mBoundProgram->getUniformLocation("uLightColour");
+        if (colLoc >= 0)
+        {
+            const Vec3& c = mSunLight->getDiffuseColour();
+            mBoundProgram->setUniform3f(colLoc, c.x, c.y, c.z);
+        }
+    }
+    GLint ambLoc = mBoundProgram->getUniformLocation("uAmbient");
+    if (ambLoc >= 0)
+        mBoundProgram->setUniform3f(ambLoc, mAmbientColour.x, mAmbientColour.y, mAmbientColour.z);
+
+    // Plain named uniform (not ACT_CAMERA_POSITION, which needs a per-
+    // material setNamedAutoConstant registration) - forward_lighting.glsl's
+    // Blinn-Phong specular term needs a view direction per fragment.
+    GLint camLoc = mBoundProgram->getUniformLocation("uCameraPosition");
+    if (camLoc >= 0)
+        mBoundProgram->setUniform3f(camLoc, mCameraWorldPosition.x, mCameraWorldPosition.y, mCameraWorldPosition.z);
+
+    // GPU skinning (see RenderSystem::setBonePalette, RenderPipeline's
+    // per-item ApplyItemBones) - same "cheap no-op if the shader doesn't
+    // declare it" pattern as everything else in this function. uUseSkinning
+    // lets one vertex shader serve both skinned and static submeshes without
+    // a separate program (skinned math is skipped entirely on the CPU side
+    // here already - mBonePalette is null for anything not driven by a
+    // SkeletalAnimatorComponent - this uniform just tells the GLSL side).
+    GLint useSkinLoc = mBoundProgram->getUniformLocation("uUseSkinning");
+    if (mBonePalette && mBoneCount > 0)
+    {
+        GLint boneLoc = mBoundProgram->getUniformLocation("uBoneMatrices[0]");
+        if (boneLoc >= 0) mBoundProgram->setUniformMat4Array(boneLoc, mBoneCount, mBonePalette);
+        if (useSkinLoc >= 0) mBoundProgram->setUniform1f(useSkinLoc, 1.0f);
+    }
+    else if (useSkinLoc >= 0)
+    {
+        mBoundProgram->setUniform1f(useSkinLoc, 0.0f);
+    }
 }
 
 void RenderSystem::renderFullscreenPass(Pass* pass)

@@ -133,6 +133,8 @@ public:
 
     ~TextureManager();
 
+    void set_flip_on_load(bool flip);
+
     Texture* createManual(const std::string& name, TextureType type = TEX_TYPE_2D);
     Texture* getByName(const std::string& name) const;
     void remove(const std::string& name);

@@ -32,13 +32,16 @@ enum class EventType
     EditBoxEnter,
     FileSelected,
     DirectorySelected,
-    FileDialogCancelled
+    FileDialogCancelled,
+    MenuItemSelected,
+    MenuClosed
 };
 
 struct Event
 {
     EventType type;
     Element* caller;
+    Element* related;
     int mouseX;
     int mouseY;
     int mouseButton;
@@ -50,6 +53,7 @@ struct Event
     Event()
         : type(EventType::MouseMoved)
         , caller(nullptr)
+        , related(nullptr)
         , mouseX(0)
         , mouseY(0)
         , mouseButton(0)

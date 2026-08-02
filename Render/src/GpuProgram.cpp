@@ -508,6 +508,11 @@ void LinkedProgram::setUniformMat4(GLint loc, const Mat4& m) const
     if (loc >= 0) glUniformMatrix4fv(loc, 1, GL_FALSE, m.x);
 }
 
+void LinkedProgram::setUniformMat4Array(GLint loc, int count, const Mat4* matrices) const
+{
+    if (loc >= 0 && count > 0) glUniformMatrix4fv(loc, count, GL_FALSE, matrices[0].x);
+}
+
 void LinkedProgram::setUniform3f(GLint loc, float x, float y, float z) const
 {
     if (loc >= 0) glUniform3f(loc, x, y, z);
@@ -521,6 +526,16 @@ void LinkedProgram::setUniform1f(GLint loc, float v) const
 void LinkedProgram::setUniform1i(GLint loc, int v) const
 {
     if (loc >= 0) glUniform1i(loc, v);
+}
+
+void LinkedProgram::setUniform2f(GLint loc, float x, float y) const
+{
+    if (loc >= 0) glUniform2f(loc, x, y);
+}
+
+void LinkedProgram::setUniform4f(GLint loc, float x, float y, float z, float w) const
+{
+    if (loc >= 0) glUniform4f(loc, x, y, z, w);
 }
 
 GLint LinkedProgram::getUniformLocation(const std::string& name) const

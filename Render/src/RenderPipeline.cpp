@@ -14,15 +14,45 @@
 namespace Aurora
 {
 
+namespace
+{
+    // Swaps rs's light list to exactly this item's own pre-selected lights
+    // (Scene::queueEntry -> SelectLightsForObject, LightCuller.h) right
+    // before drawing it - the item is still drawn exactly once; only the
+    // handful of uniforms RenderSystem::applyPass uploads for this draw
+    // change. This is the "index list" technique (ported from Godot's
+    // GLES3 renderer, see the lighting plan) that avoids the per-light
+    // extra-draw-call cost DeferredPipeline's full-screen-per-light loop
+    // and a Horde3D-style per-light volume redraw both pay.
+    void ApplyItemLights(RenderSystem& rs, const RenderQueueItem& item)
+    {
+        rs.clearLights();
+        for (int i = 0; i < item.lightCount; ++i)
+            rs.addLight(item.lights[i]);
+    }
+
+    // Same per-item-uniform pattern as ApplyItemLights, for GPU skinning
+    // (see MeshRenderer::setBonePalette/SkeletalAnimatorComponent) - the
+    // item is still one draw call, only uBoneMatrices[] changes beforehand.
+    void ApplyItemBones(RenderSystem& rs, const RenderQueueItem& item)
+    {
+        rs.setBonePalette(item.bonePalette, item.boneCount);
+    }
+}
+
 void ForwardPipeline::render(RenderSystem& rs, RenderQueue& queue)
 {
     for (const RenderQueueItem& item : queue.getOpaque())
     {
+        ApplyItemLights(rs, item);
+        ApplyItemBones(rs, item);
         rs.setModel(item.worldMatrix);
         rs.renderSubMesh(item.subMesh, item.material);
     }
     for (const RenderQueueItem& item : queue.getTransparent())
     {
+        ApplyItemLights(rs, item);
+        ApplyItemBones(rs, item);
         rs.setModel(item.worldMatrix);
         rs.renderSubMesh(item.subMesh, item.material);
     }
@@ -106,14 +136,28 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
     {
         if (!light || !light->isVisible()) continue;
 
-        const Vec3& pos = light->getPosition();
+        const Vec3& pos = (light->getType() == LT_DIRECTIONAL) ? -light->getDirection() : light->getPosition();
+        const Vec3& dir = light->getDirection();
         const Vec3& col = light->getDiffuseColour();
+        const Vec3& spec = light->getSpecularColour();
         float atten[4] = { light->getRange(), light->getAttenuationConstant(),
                             light->getAttenuationLinear(), light->getAttenuationQuadratic() };
+        float spotCos[2] = { std::cos(degToRad(light->getSpotlightInnerAngle())),
+                              std::cos(degToRad(light->getSpotlightOuterAngle())) };
 
+        // Type/direction/specular/spot cone - deferred didn't distinguish
+        // point/spot/directional at all before this (every light shaded as
+        // a plain point light); see deferred_light.frag for the matching
+        // shading logic. No live (non-Deprecated) demo currently sets
+        // rs.setRenderPipeline(new DeferredPipeline()), so this is
+        // compile-verified only, not visually confirmed this session.
         pass->getFragmentProgramParameters()->setNamedConstant("uLightPosition", pos.x, pos.y, pos.z);
+        pass->getFragmentProgramParameters()->setNamedConstant("uLightDirection", dir.x, dir.y, dir.z);
         pass->getFragmentProgramParameters()->setNamedConstant("uLightColour", col.x, col.y, col.z);
+        pass->getFragmentProgramParameters()->setNamedConstant("uLightSpecular", spec.x, spec.y, spec.z);
         pass->getFragmentProgramParameters()->setNamedConstant("uLightAttenuation", atten, 4);
+        pass->getFragmentProgramParameters()->setNamedConstant("uLightType", static_cast<float>(light->getType()));
+        pass->getFragmentProgramParameters()->setNamedConstant("uLightSpotCos", spotCos, 2);
 
         rs.renderFullscreenPass(pass);
     }

@@ -29,7 +29,7 @@ public:
 
     void updateAbsolutePosition();
 
-    void setVisible(bool visible) { mVisible = visible; }
+    virtual void setVisible(bool visible) { mVisible = visible; }
     bool isVisible() const { return mVisible; }
 
     void setEnabled(bool enabled) { mEnabled = enabled; }

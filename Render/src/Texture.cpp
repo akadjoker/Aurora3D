@@ -127,7 +127,6 @@ bool Texture::loadFromFile(const std::string& name)
         Log::error("Texture::loadFromFile: could not read '%s'", name.c_str());
         return false;
     }
-    stbi_set_flip_vertically_on_load(true);
 
     int w, h, channelsInFile;
     unsigned char* pixels = stbi_load_from_memory(fileData.data(), static_cast<int>(fileData.size()),
@@ -327,6 +326,12 @@ void TextureManager::removeAll()
 TextureManager::~TextureManager()
 {
     removeAll();
+}
+
+void TextureManager::set_flip_on_load(bool flip)
+{
+        
+    stbi_set_flip_vertically_on_load(flip);
 }
 
 } // namespace Aurora

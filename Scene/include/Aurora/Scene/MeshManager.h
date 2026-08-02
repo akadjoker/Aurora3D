@@ -2,6 +2,7 @@
 #define __Aurora_Scene_MeshManager_H__
 
 #include "Aurora/Mesh.h"
+#include "Aurora/Scene/SkeletalMesh.h"
 #include <map>
 #include <string>
 
@@ -105,12 +106,29 @@ public:
     bool invertFaces(SubMesh* subMesh);
     bool invertFaces(Mesh* mesh);
 
+    // Loads an MCF rig (mesh + materials + the skeleton its CHUNK_SKLI link
+    // points at, resolved relative to mcfFile's own directory) as one owned
+    // SkeletalMesh - same single-owner convention as every other Mesh here,
+    // just bundling the skeleton/clips a rig needs alongside its geometry
+    // (see SkeletalMesh.h for why: Mesh is Render-level and can't hold a
+    // Skeleton* itself, Scene-level MeshManager is where that link lives
+    // instead). Returns the existing instance if `name` is already loaded.
+    SkeletalMesh* loadSkeletal(const std::string& name, const std::string& mcfFile);
+
+    // Loads one more .mca clip into an already-loaded SkeletalMesh. The
+    // clip's AnimationPlayer::play() name comes from the file's own
+    // CHUNK_INFO name, not `mcaFile`.
+    bool loadSkeletalClip(SkeletalMesh* skel, const std::string& mcaFile);
+
+    SkeletalMesh* getSkeletalByName(const std::string& name) const;
+
 private:
     MeshManager() {}
     bool loadOgreMesh(const std::string& filename, Mesh* outMesh);
     bool loadWavefrontObj(const std::string& filename, Mesh* outMesh, std::vector<ObjMaterialInfo>* outMaterials, bool splitByObject);
 
     std::map<std::string, Mesh*> mMeshes;
+    std::map<std::string, SkeletalMesh*> mSkeletalMeshes;
 };
 
 } // namespace Scene

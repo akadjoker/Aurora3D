@@ -133,6 +133,25 @@ public:
 
     const std::vector<Light*>& getLights() const { return mLights; }
 
+    // The Scene's single directional sun + ambient colour (see
+    // Scene::getSunLight()/getAmbientColour()) - uploaded to uLightDir/
+    // uLightColour/uAmbient by applyPass() whenever the bound program
+    // declares them, same dedup-free "cheap uniform-location lookup, skip
+    // if not found" pattern the per-draw light-array loop already uses.
+    // Non-owning: Scene keeps living past any one RenderSystem::render() call.
+    void setSunLight(const Light* sun) { mSunLight = sun; }
+    const Light* getSunLight() const { return mSunLight; }
+    void setAmbientColour(const Vec3& c) { mAmbientColour = c; }
+    const Vec3& getAmbientColour() const { return mAmbientColour; }
+
+    // GPU skinning bone palette for the NEXT draw call (see RenderPipeline's
+    // per-item ApplyItemBones, MeshRenderer::setBonePalette) - non-owning,
+    // uploaded to uBoneMatrices[]/uUseSkinning by applyPass() whenever the
+    // bound program declares them. palette=nullptr/count=0 (every non-
+    // skinned item) is a cheap no-op, same "skip if the shader doesn't
+    // declare it" pattern as the light array/sun/ambient uniforms.
+    void setBonePalette(const Mat4* palette, int count) { mBonePalette = palette; mBoneCount = count; }
+
     // Cascaded shadow map read by any material's shader declaring the
     // uCsm* uniforms (see assets/shaders/shadow_csm.glsl) - both
     // ForwardPipeline and DeferredPipeline draws see the same one, matching
@@ -221,6 +240,10 @@ private:
     std::vector<DepthBuffer*> mDepthBuffers;
     std::vector<HardwareOcclusionQuery*> mOcclusionQueries;
     std::vector<Light*> mLights;
+    const Light* mSunLight = nullptr;
+    Vec3 mAmbientColour{0.0f, 0.0f, 0.0f};
+    const Mat4* mBonePalette = nullptr;
+    int mBoneCount = 0;
     RenderPipeline* mPipeline;
     CascadedShadowMap* mShadowMap = nullptr;
 

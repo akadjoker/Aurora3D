@@ -7,8 +7,10 @@
 #include "Aurora/Scene/Components/MeshBatchComponent.h"
 #include "Aurora/Scene/Components/LightComponent.h"
 #include "Aurora/Scene/Components/ShadowVolumeComponent.h"
+#include "Aurora/Scene/Components/SkeletalAnimatorComponent.h"
 #include "Aurora/Scene/SceneOctree.h"
 #include "Aurora/RenderQueue.h"
+#include "Aurora/Light.h"
 #include <vector>
 
 namespace Aurora
@@ -18,7 +20,6 @@ namespace Aurora
     class BatchRenderer;
     class Mesh;
     class HardwareVertexBuffer;
-    class Light;
     class CascadedShadowMap;
 
     namespace Scene
@@ -38,6 +39,20 @@ namespace Aurora
 
             void setActiveCamera(CameraComponent *cam) { mActiveCamera = cam; }
             CameraComponent *getActiveCamera() const { return mActiveCamera; }
+
+            // Every Scene owns exactly one directional "sun" light plus an
+            // ambient colour - direction/colour animate through the same
+            // Light API every other light uses (getSunLight().setDirection(...)).
+            // render()/updateShadowMaps() read these directly and upload
+            // them to whichever program declares uLightDir/uLightColour/
+            // uAmbient (see RenderSystem::applyPass) - callers no longer
+            // build/pass a light direction or loop over materials calling
+            // setNamedConstant("uLightDir", ...) themselves every frame,
+            // which is what every demo up to this point was doing.
+            Light &getSunLight() { return mSunLight; }
+            const Light &getSunLight() const { return mSunLight; }
+            void setAmbientColour(const Vec3 &c) { mAmbientColour = c; }
+            const Vec3 &getAmbientColour() const { return mAmbientColour; }
 
             // Depth-first search over the whole tree (every top-level object
             // and its descendants). Returns the first match, or null.
@@ -174,7 +189,10 @@ namespace Aurora
                 CSM_FIT_SIMPLE = 0,     //   tight frustum-only AABB fit, texel-snapped, zMultiplier Z padding
                 CSM_FIT_FOCUSED         // Ogre-Next FocusedShadowCameraSetup - tightest fit, re-fit every frame
             };
-            void updateShadowMaps(RenderSystem &rs, const Vec3 &lightDir, CascadedShadowMap &csm,
+            // lightDir comes from getSunLight().getDirection() - no longer a
+            // parameter, so animating the sun is just getSunLight().setDirection(...)
+            // before this call, same as any other Light.
+            void updateShadowMaps(RenderSystem &rs, CascadedShadowMap &csm,
                                    Material *casterMaterial, float aspect, float lambda = 0.95f,
                                    ShadowFitMode fitMode = CSM_FIT_SIMPLE);
 
@@ -184,20 +202,25 @@ namespace Aurora
 
         private:
             void applyPendingRemoves();
-            void collectLightsRecursive(GameObject *go, RenderSystem &rs);
 
-            // Same LightComponent walk as collectLightsRecursive() (syncs
-            // Light position/direction from the owner's world transform
-            // first), but collects into a list instead of handing every
-            // light to rs.addLight() at once - renderShadowed() needs them
-            // one at a time, each with its own stencil pass.
+            // Syncs each active LightComponent's Light position/direction
+            // from its owner's world transform, then collects it into a
+            // flat list - used both to populate rs.mLights (see render(),
+            // still needed whole for DeferredPipeline's own per-light loop)
+            // and as the candidate pool for per-object light selection
+            // (queueEntry -> SelectLightsForObject, LightCuller.h) and
+            // renderShadowed()'s one-light-at-a-time stencil passes.
             void collectShadowLightsRecursive(GameObject *go, std::vector<Light *> &outLights);
 
-            // Lights + queueing in one tree walk instead of two separate
-            // ones (collectLightsRecursive + a queue-only walk) - used
-            // whenever the octree isn't active, which is the common case.
-            void collectAndQueueRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn, int &total);
-            void queueEntry(GameObject *go, MeshRenderer *mr, const Frustum &frustum, int &drawn);
+            // Queueing walk (lights are collected separately, up front, in
+            // render() - see allLights there - not per-object here, so
+            // every object's own light selection sees the whole scene's
+            // lights regardless of tree order) - used whenever the octree
+            // isn't active, which is the common case.
+            void collectAndQueueRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum,
+                                           const std::vector<Light *> &allLights, int &drawn, int &total);
+            void queueEntry(GameObject *go, MeshRenderer *mr, const Frustum &frustum,
+                             const std::vector<Light *> &allLights, int &drawn);
 
             // MeshBatchComponent draws are issued directly against
             // RenderSystem (instanced, not through mRenderQueue - see the
@@ -254,6 +277,12 @@ namespace Aurora
             uint32_t mShadowPassMask = SHADOW_PASS_ALL;
             ShadowStats mShadowStats;
             int mShadowVolumeDrawCount = 0; // accumulated by renderShadowVolumesRecursive
+
+            // See getSunLight()/getAmbientColour(). Default direction/colour
+            // match what CSShadowsDemo/SponzaDemo/PowerplantDemo were each
+            // hardcoding individually before this existed.
+            Light mSunLight{LT_DIRECTIONAL};
+            Vec3 mAmbientColour{0.16f, 0.17f, 0.2f};
         };
 
     } // namespace Scene

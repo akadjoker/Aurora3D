@@ -8,14 +8,37 @@
 namespace Aurora
 {
 
-void RenderQueue::addOpaque(SubMesh* subMesh, Material* material, const Mat4& worldMatrix)
+namespace
 {
-    mOpaque.push_back({subMesh, material, worldMatrix});
+    RenderQueueItem MakeItem(SubMesh* subMesh, Material* material, const Mat4& worldMatrix,
+                              Light* const* lights, int lightCount,
+                              const Mat4* bonePalette, int boneCount)
+    {
+        RenderQueueItem item;
+        item.subMesh = subMesh;
+        item.material = material;
+        item.worldMatrix = worldMatrix;
+        item.lightCount = (lightCount < 0) ? 0 : (lightCount > (int)AURORA_MAX_LIGHTS ? (int)AURORA_MAX_LIGHTS : lightCount);
+        for (int i = 0; i < item.lightCount; ++i)
+            item.lights[i] = lights[i];
+        item.bonePalette = bonePalette;
+        item.boneCount = boneCount;
+        return item;
+    }
 }
 
-void RenderQueue::addTransparent(SubMesh* subMesh, Material* material, const Mat4& worldMatrix)
+void RenderQueue::addOpaque(SubMesh* subMesh, Material* material, const Mat4& worldMatrix,
+                             Light* const* lights, int lightCount,
+                             const Mat4* bonePalette, int boneCount)
 {
-    mTransparent.push_back({subMesh, material, worldMatrix});
+    mOpaque.push_back(MakeItem(subMesh, material, worldMatrix, lights, lightCount, bonePalette, boneCount));
+}
+
+void RenderQueue::addTransparent(SubMesh* subMesh, Material* material, const Mat4& worldMatrix,
+                                  Light* const* lights, int lightCount,
+                                  const Mat4* bonePalette, int boneCount)
+{
+    mTransparent.push_back(MakeItem(subMesh, material, worldMatrix, lights, lightCount, bonePalette, boneCount));
 }
 
 void RenderQueue::sortTransparent(const Vec3& camPos)

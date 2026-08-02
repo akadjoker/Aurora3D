@@ -19,6 +19,7 @@
 #include "Aurora/Scene/Components/MeshRenderer.h"
 #include "Aurora/Scene/Components/CameraComponent.h"
 #include "Aurora/Scene/Components/FreeFlyComponent.h"
+#include "Aurora/Scene/Components/LightComponent.h"
 #include "Aurora/Platform/Timer.h"
 #include "Aurora/Platform/Input.h"
 #include "SDLPlatformWindow.h"
@@ -213,6 +214,9 @@ int main(int, char**)
     camGo->addComponent<FreeFlyComponent>()->setMoveSpeed(bbDiag * 0.25f);
     scene.setActiveCamera(cam);
 
+    scene.getSunLight().setDiffuseColour(1.0f, 0.95f, 0.85f);
+    scene.setAmbientColour(Vec3(0.18f, 0.19f, 0.22f));
+
     CascadedShadowMap csm;
     if (!csm.create(/*resolution=*/2048, /*numCascades=*/4))
     {
@@ -233,12 +237,52 @@ int main(int, char**)
     const float kFillLightHeight = bbCenter.y + bbSize.y * 0.3f;
     const float kFillLightRange = bbDiag * 0.6f;
 
+    // Real point light now (Fase C - forward_lighting.glsl/LightCuller),
+    // not a hand-rolled uFillLightPos/Colour/Range uniform set on every
+    // material every frame - just a GameObject+LightComponent like any
+    // other, culled per-object same as a scene with many lights would be.
+    GameObject* fillLightGo = scene.create("FillLight");
+    LightComponent* fillLightComp = fillLightGo->addComponent<LightComponent>(LT_POINT);
+    fillLightComp->getLight().setDiffuseColour(0.5f, 0.3f, 0.1f);
+    fillLightComp->getLight().setAttenuation(kFillLightRange, 1.0f, 0.0f, 8.0f / (kFillLightRange * kFillLightRange));
+
+    // ---- Fase D acceptance test: a real multi-light stress case. Each of
+    // these is a separate GameObject+LightComponent orbiting the level -
+    // if the per-object index-list technique (LightCuller + ForwardPipeline's
+    // per-item clearLights()/addLight(), see RenderPipeline.cpp) is working,
+    // FrameStats::drawCalls stays flat as kStressLightCount grows, since no
+    // light here adds an extra draw call - only which ~8 of them get
+    // uploaded as uniforms before a given object's single draw changes. ----
+    const int kStressLightCount = 32;
+    const float kStressLightRange = bbDiag * 0.18f;
+    std::vector<GameObject*> stressLights;
+    stressLights.reserve(kStressLightCount);
+    for (int i = 0; i < kStressLightCount; ++i)
+    {
+        GameObject* lightGo = scene.create("StressLight_" + std::to_string(i));
+        LightComponent* lc = lightGo->addComponent<LightComponent>(LT_POINT);
+        float hue = (float)i / (float)kStressLightCount;
+        Vec3 colour(0.5f + 0.5f * std::cos(hue * 6.2832f),
+                    0.5f + 0.5f * std::cos(hue * 6.2832f + 2.094f),
+                    0.5f + 0.5f * std::cos(hue * 6.2832f + 4.189f));
+        lc->getLight().setDiffuseColour(colour.x, colour.y, colour.z);
+        lc->getLight().setAttenuation(kStressLightRange, 1.0f, 0.0f, 8.0f / (kStressLightRange * kStressLightRange));
+        stressLights.push_back(lightGo);
+    }
+
+    // Cycles how many of the 32 stress lights are actually active/visible
+    // (0/8/32) - F9. The point isn't the light count itself, it's whether
+    // FrameStats::drawCalls moves when this changes; if the per-object
+    // index-list technique is working, it shouldn't.
+    const int kStressLevels[3] = {0, 8, kStressLightCount};
+    int stressLevelIndex = 1;
+
     BatchRenderer hud;
     if (!hud.Init())
         return 1;
     hud.Resize(window.getWidth(), window.getHeight());
 
-    Log::info("PowerplantDemo: WASD+RMB fly, L: toggle light rotation, F5: cascade colour overlay, F6: toggle cascade blend, F7: cycle fit algorithm");
+    Log::info("PowerplantDemo: WASD+RMB fly, L: toggle light rotation, F5: cascade colour overlay, F6: toggle cascade blend, F7: cycle fit algorithm, F9: cycle stress light count (0/8/32)");
 
     Aurora::Timer timer;
     while (window.isOpen())
@@ -257,14 +301,41 @@ int main(int, char**)
             fitMode = static_cast<Aurora::Scene::Scene::ShadowFitMode>((static_cast<int>(fitMode) + 1) % 2);
             Log::info("PowerplantDemo: shadow fit mode = %s", fitModeNames[static_cast<int>(fitMode)]);
         }
+        if (Input::IsKeyPressed(KEY_F9))
+        {
+            stressLevelIndex = (stressLevelIndex + 1) % 3;
+            Log::info("PowerplantDemo: stress lights = %d", kStressLevels[stressLevelIndex]);
+        }
         if (rotateLight) lightAngle += 6.0f * dt;
         fillLightAngle += 18.0f * dt;
 
         Vec3 lightDir = Vec3(std::cos(degToRad(lightAngle)) * 0.6f, -1.0f,
                               std::sin(degToRad(lightAngle)) * 0.6f).normalized();
+        scene.getSunLight().setDirection(lightDir);
         Vec3 fillLightPos = bbCenter + Vec3(std::cos(degToRad(fillLightAngle)) * kFillLightOrbitRadius,
                                              kFillLightHeight - bbCenter.y,
                                              std::sin(degToRad(fillLightAngle)) * kFillLightOrbitRadius);
+        fillLightGo->setPosition(fillLightPos);
+
+        int activeStressLights = kStressLevels[stressLevelIndex];
+        for (int i = 0; i < kStressLightCount; ++i)
+        {
+            LightComponent* lc = stressLights[i]->getComponent<LightComponent>();
+            bool active = i < activeStressLights;
+            lc->getLight().setVisible(active);
+            if (!active) continue;
+
+            // Spread across the level on two interleaved rings at
+            // different heights, each light orbiting at its own phase/speed
+            // so they don't all move in lockstep.
+            float phase = (float)i / (float)kStressLightCount * 360.0f;
+            float speed = 20.0f + 10.0f * (float)(i % 3);
+            float angle = degToRad(phase + fillLightAngle * (speed / 18.0f));
+            float ringRadius = bbDiag * (0.15f + 0.1f * (float)(i % 2));
+            float height = bbCenter.y + bbSize.y * (0.1f + 0.4f * (float)((i / 2) % 3) / 2.0f) - bbCenter.y;
+            Vec3 pos = bbCenter + Vec3(std::cos(angle) * ringRadius, height, std::sin(angle) * ringRadius);
+            stressLights[i]->setPosition(pos);
+        }
 
         int width = window.getWidth();
         int height = window.getHeight();
@@ -272,7 +343,7 @@ int main(int, char**)
         float aspect = (float)width / (float)height;
 
         scene.update(dt);
-        scene.updateShadowMaps(rs, lightDir, csm, casterMat, aspect, /*lambda=*/0.6f, fitMode);
+        scene.updateShadowMaps(rs, csm, casterMat, aspect, /*lambda=*/0.45f, fitMode);
 
         rs.setShadowMap(&csm);
         rs.setRenderTarget(nullptr);
@@ -290,12 +361,6 @@ int main(int, char**)
             GpuProgramParameters* fp = sm.pass->getFragmentProgramParameters();
             fp->setNamedConstant("uColor", 0.75f, 0.73f, 0.7f);
             fp->setNamedConstant("uUseColorTex", sm.hasTexture ? 1.0f : 0.0f);
-            fp->setNamedConstant("uLightDir", lightDir.x, lightDir.y, lightDir.z);
-            fp->setNamedConstant("uLightColour", 1.0f, 0.95f, 0.85f);
-            fp->setNamedConstant("uAmbient", 0.18f, 0.19f, 0.22f);
-            fp->setNamedConstant("uFillLightPos", fillLightPos.x, fillLightPos.y, fillLightPos.z);
-            fp->setNamedConstant("uFillLightColour", 0.5f, 0.3f, 0.1f);
-            fp->setNamedConstant("uFillLightRange", kFillLightRange);
             fp->setNamedConstant("uDebugShowCascades", debugFlag);
             fp->setNamedConstant("uCsmDisableBlend", disableBlendFlag);
         }
@@ -312,12 +377,12 @@ int main(int, char**)
         hud.SetCullFace(false);
         hud.BeginFrame();
         hud.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)255, (unsigned char)255);
-        char line[220];
+        char line[240];
         RenderSystem::FrameStats fs = rs.getFrameStats();
-        std::snprintf(line, sizeof(line), "FPS %.0f | drawcalls %zu | programs %zu | textures %zu | F5 cascades: %s | F6 blend: %s | F7 fit: %s",
-            (dt > 0.0f) ? 1.0f / dt : 0.0f, fs.drawCalls, fs.programSwitches, fs.textureSwitches,
+        std::snprintf(line, sizeof(line), "FPS %.0f | dc %zu | p %zu | t %zu | lights %d | F5 cm: %s | F6 blend: %s | F7 fit: %s | F9 stress: %d",
+            (dt > 0.0f) ? 1.0f / dt : 0.0f, fs.drawCalls, fs.programSwitches, fs.textureSwitches, 2 + activeStressLights,
             showCascadeDebug ? "ON" : "off", disableBlend ? "OFF" : "on",
-            fitModeNames[static_cast<int>(fitMode)]);
+            fitModeNames[static_cast<int>(fitMode)], activeStressLights);
         hud.DrawText(5.0f, 10.0f, 16.0f, line);
         hud.EndFrame();
         hud.DrawRenderBatch();

@@ -1,6 +1,7 @@
 #include "Aurora/Scene/MeshManager.h"
 #include "Loaders/OgreMeshReader.h"
 #include "Loaders/WavefrontObjReader.h"
+#include "Loaders/MCFReader.h"
 #include "Primitives/MeshPrimitives.h"
 #include "Aurora/FileSystem.h"
 #include "Aurora/Log.h"
@@ -43,6 +44,88 @@ void MeshManager::removeAll()
         delete kv.second;
     }
     mMeshes.clear();
+
+    // Each SkeletalMesh's mMesh already got released/deleted above (it's
+    // registered in mMeshes too, via createManual()) - only the wrapper
+    // itself needs freeing here.
+    for (auto& kv : mSkeletalMeshes)
+        delete kv.second;
+    mSkeletalMeshes.clear();
+}
+
+namespace
+{
+std::string dirOf(const std::string& path)
+{
+    size_t slash = path.find_last_of("/\\");
+    return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+}
+} // namespace
+
+SkeletalMesh* MeshManager::loadSkeletal(const std::string& name, const std::string& mcfFile)
+{
+    auto it = mSkeletalMeshes.find(name);
+    if (it != mSkeletalMeshes.end())
+        return it->second;
+
+    ByteArray meshData = FileSystem::getSingleton().readBinary(mcfFile);
+    if (meshData.size() == 0)
+    {
+        Log::error("MeshManager: could not read '%s'", mcfFile.c_str());
+        return nullptr;
+    }
+
+    Mesh* mesh = createManual(name);
+    std::string skeletonLink;
+    SkeletalMesh* skel = new SkeletalMesh();
+    skel->mName = name;
+    if (!ReadMCFMesh(mcfFile, meshData, mesh, &skel->mMaterials, &skeletonLink))
+    {
+        Log::error("MeshManager: failed to parse '%s'", mcfFile.c_str());
+        remove(name);
+        delete skel;
+        return nullptr;
+    }
+    skel->mMesh = mesh;
+
+    if (!skeletonLink.empty())
+    {
+        std::string skelFile = dirOf(mcfFile) + skeletonLink;
+        ByteArray skelData = FileSystem::getSingleton().readBinary(skelFile);
+        if (skelData.size() == 0 || !ReadMCFSkeleton(skelFile, skelData, &skel->mSkeleton))
+            Log::error("MeshManager: '%s' links skeleton '%s' but it failed to load", mcfFile.c_str(), skelFile.c_str());
+    }
+
+    mSkeletalMeshes[name] = skel;
+    return skel;
+}
+
+bool MeshManager::loadSkeletalClip(SkeletalMesh* skel, const std::string& mcaFile)
+{
+    if (!skel) return false;
+
+    ByteArray data = FileSystem::getSingleton().readBinary(mcaFile);
+    if (data.size() == 0)
+    {
+        Log::error("MeshManager: could not read '%s'", mcaFile.c_str());
+        return false;
+    }
+
+    AnimationClip* clip = new AnimationClip();
+    if (!ReadMCFAnimation(mcaFile, data, clip, skel->mSkeleton))
+    {
+        Log::error("MeshManager: failed to parse clip '%s'", mcaFile.c_str());
+        delete clip;
+        return false;
+    }
+    skel->mClips.push_back(clip);
+    return true;
+}
+
+SkeletalMesh* MeshManager::getSkeletalByName(const std::string& name) const
+{
+    auto it = mSkeletalMeshes.find(name);
+    return (it != mSkeletalMeshes.end()) ? it->second : nullptr;
 }
 
 MeshManager::~MeshManager()

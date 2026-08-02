@@ -6,6 +6,8 @@
 #include "Aurora/Scene/Components/CameraComponent.h"
 #include "Aurora/Scene/Components/LightComponent.h"
 #include "Aurora/Scene/Components/ShadowVolumeComponent.h"
+#include "Aurora/Scene/Components/SkeletalAnimatorComponent.h"
+#include "Aurora/Scene/SkeletalMesh.h"
 #include "Aurora/Mesh.h"
 #include "Aurora/Material.h"
 #include "Aurora/FileSystem.h"
@@ -125,6 +127,36 @@ namespace Aurora
                 }
             }
 
+            // Resolved by name against MeshManager (see SkeletalMesh::getName()),
+            // same convention as writeMeshRenderer's mesh reference - the raw
+            // SkeletalMesh* bind() takes at runtime isn't serializable on its
+            // own, only the name that reloads it is. Persists which clip was
+            // playing on layer 0 so a saved scene resumes animating rather
+            // than freezing on the bind pose.
+            void writeSkeletalAnimator(const SkeletalAnimatorComponent *c, Json &out)
+            {
+                SkeletalMesh *skel = c->getSkeletalMesh();
+                out["skeletal_mesh"] = skel ? skel->getName() : std::string();
+                out["clip"] = c->getPlayer().layer_clip(0);
+            }
+
+            void readSkeletalAnimator(SkeletalAnimatorComponent *c, const Json &in)
+            {
+                std::string skelName = in.value("skeletal_mesh", std::string());
+                if (skelName.empty())
+                    return;
+                SkeletalMesh *skel = MeshManager::getSingleton().getSkeletalByName(skelName);
+                if (!skel)
+                {
+                    Log::error("SceneSerializer: SkeletalAnimatorComponent references unknown skeletal mesh '%s'", skelName.c_str());
+                    return;
+                }
+                c->bind(skel);
+                std::string clip = in.value("clip", std::string());
+                if (!clip.empty())
+                    c->play(clip);
+            }
+
             void writeCamera(const CameraComponent *c, Json &out)
             {
                 out["projection_type"] = (c->getProjectionType() == CameraComponent::PT_PERSPECTIVE) ? "perspective" : "orthographic";
@@ -209,6 +241,8 @@ namespace Aurora
                     writeCamera(static_cast<const CameraComponent *>(c), data);
                 else if (type == LightComponent::TypeName())
                     writeLight(static_cast<const LightComponent *>(c), data);
+                else if (type == SkeletalAnimatorComponent::TypeName())
+                    writeSkeletalAnimator(static_cast<const SkeletalAnimatorComponent *>(c), data);
 
                 out["data"] = data;
             }
@@ -233,6 +267,8 @@ namespace Aurora
                     readCamera(static_cast<CameraComponent *>(c), data);
                 else if (type == LightComponent::TypeName())
                     readLight(static_cast<LightComponent *>(c), data);
+                else if (type == SkeletalAnimatorComponent::TypeName())
+                    readSkeletalAnimator(static_cast<SkeletalAnimatorComponent *>(c), data);
                 else if (type == ShadowVolumeComponent::TypeName())
                     // Nothing to read - edge lists are pure derived geometry,
                     // rebuilt from the sibling MeshRenderer's mesh. Relies on

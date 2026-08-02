@@ -204,6 +204,9 @@ int main(int, char**)
     camGo->addComponent<FreeFlyComponent>()->setMoveSpeed(bbDiag * 0.25f);
     scene.setActiveCamera(cam);
 
+    scene.getSunLight().setDiffuseColour(1.0f, 0.95f, 0.85f);
+    scene.setAmbientColour(Vec3(0.18f, 0.19f, 0.22f));
+
     // ---- CSM, sized to actually cover the level (not CSShadowsDemo's
     // fixed constants - Sponza's scale isn't known until after loading). ----
     CascadedShadowMap csm;
@@ -255,6 +258,7 @@ int main(int, char**)
 
         Vec3 lightDir = Vec3(std::cos(degToRad(lightAngle)) * 0.6f, -1.0f,
                               std::sin(degToRad(lightAngle)) * 0.6f).normalized();
+        scene.getSunLight().setDirection(lightDir);
         Vec3 fillLightPos = bbCenter + Vec3(std::cos(degToRad(fillLightAngle)) * kFillLightOrbitRadius,
                                              kFillLightHeight - bbCenter.y,
                                              std::sin(degToRad(fillLightAngle)) * kFillLightOrbitRadius);
@@ -265,7 +269,7 @@ int main(int, char**)
         float aspect = (float)width / (float)height;
 
         scene.update(dt);
-        scene.updateShadowMaps(rs, lightDir, csm, casterMat, aspect, /*lambda=*/0.6f, fitMode);
+        scene.updateShadowMaps(rs, csm, casterMat, aspect, /*lambda=*/0.6f, fitMode);
 
         rs.setShadowMap(&csm);
         rs.setRenderTarget(nullptr);
@@ -283,9 +287,6 @@ int main(int, char**)
             GpuProgramParameters* fp = sm.pass->getFragmentProgramParameters();
             fp->setNamedConstant("uColor", 0.75f, 0.73f, 0.7f);
             fp->setNamedConstant("uUseColorTex", sm.hasTexture ? 1.0f : 0.0f);
-            fp->setNamedConstant("uLightDir", lightDir.x, lightDir.y, lightDir.z);
-            fp->setNamedConstant("uLightColour", 1.0f, 0.95f, 0.85f);
-            fp->setNamedConstant("uAmbient", 0.18f, 0.19f, 0.22f);
             fp->setNamedConstant("uFillLightPos", fillLightPos.x, fillLightPos.y, fillLightPos.z);
             fp->setNamedConstant("uFillLightColour", 0.5f, 0.3f, 0.1f);
             fp->setNamedConstant("uFillLightRange", kFillLightRange);

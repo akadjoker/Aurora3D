@@ -149,6 +149,8 @@ set(UI_SOURCES
     ${UI_DIR}/src/Widgets/FileListView.cpp
     ${UI_DIR}/src/Widgets/Image.cpp
     ${UI_DIR}/src/Widgets/Toolbar.cpp
+    ${UI_DIR}/src/Widgets/ContextMenu.cpp
+    ${UI_DIR}/src/Widgets/Menu.cpp
 )
 
 add_library(AuroraUI STATIC ${UI_SOURCES})
@@ -172,10 +174,18 @@ add_library(AuroraScene STATIC
     ${SCENE_DIR}/src/Components/OrbitComponent.cpp
     ${SCENE_DIR}/src/Components/FpsComponent.cpp
     ${SCENE_DIR}/src/Components/MayaComponent.cpp
+    ${SCENE_DIR}/src/Components/SkeletalAnimatorComponent.cpp
+    ${SCENE_DIR}/src/Components/BoneAttachment.cpp
     ${SCENE_DIR}/src/MeshManager.cpp
+    ${SCENE_DIR}/src/SkeletalMesh.cpp
     ${SCENE_DIR}/src/MeshUtils.cpp
     ${SCENE_DIR}/src/Loaders/OgreMeshReader.cpp
     ${SCENE_DIR}/src/Loaders/WavefrontObjReader.cpp
+    ${SCENE_DIR}/src/Loaders/MCFReader.cpp
+    ${SCENE_DIR}/src/Animation/Skeleton.cpp
+    ${SCENE_DIR}/src/Animation/AnimationClip.cpp
+    ${SCENE_DIR}/src/Animation/AnimationPlayer.cpp
+    ${SCENE_DIR}/src/Lighting/LightCuller.cpp
     ${SCENE_DIR}/src/Primitives/MeshPrimitives.cpp
     ${SCENE_DIR}/src/Scene.cpp
     ${SCENE_DIR}/src/SceneOctree.cpp
@@ -335,8 +345,21 @@ add_executable(CSShadowsDemo
 target_include_directories(CSShadowsDemo PRIVATE
     ${PLATFORM_DIR}/src/SDL
     ${SDL2_INCLUDE_DIRS}
+    ${SCENE_DIR}/src
 )
 target_link_libraries(CSShadowsDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
+
+# MCFTest - headless console verification of the MCF mesh/skeleton/animation
+# loader (Scene/src/Loaders/MCFReader) - no window/SDL, just load+sample+
+# print, to catch loader bugs before trusting them in a graphical demo.
+set(MCFTEST_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/MCFTest)
+add_executable(MCFTest
+    ${MCFTEST_DEMO_DIR}/src/main.cpp
+)
+target_include_directories(MCFTest PRIVATE
+    ${SCENE_DIR}/src
+)
+target_link_libraries(MCFTest Aurora AuroraScene)
 
 # SponzaDemo - real Wavefront .obj level (Crytek Sponza) through the CSM
 # pipeline, stress-testing WavefrontObjReader + texturing against a big

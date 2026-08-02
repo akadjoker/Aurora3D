@@ -27,6 +27,8 @@ class FileOpenDialog;
 class FileListView;
 class Image;
 class Toolbar;
+class ContextMenu;
+class Menu;
 
 class Environment
 {
@@ -101,11 +103,15 @@ public:
     class Image* addImage(const IntRect& rect, Element* parent = nullptr, int id = -1);
     class Toolbar* addToolbar(Element* parent = nullptr, int id = -1);
 
+    ContextMenu* addContextMenu(const IntRect& rect, Element* parent = nullptr, int id = -1);
+    Menu* addMenu(Element* parent = nullptr, int id = -1);
+
 private:
     Element* getElementAt(int x, int y, Element* root);
     Element* getLogicalHovered(Element* element) const;
     void sendHoverLeave(Element* element);
     void sendHoverEnter(Element* element);
+    void bringMenusToFront();
 
     BatchRenderer* mBatch;
     std::unique_ptr<Element> mRoot;

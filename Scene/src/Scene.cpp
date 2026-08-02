@@ -8,6 +8,8 @@
 #include "Aurora/Shadow/CascadedShadowMap.h"
 #include "Aurora/Shadow/PSSMSplitCalculator.h"
 #include "Aurora/Shadow/FocusedShadowCameraSetup.h"
+#include "Aurora/Scene/SkeletalMesh.h"
+#include "Lighting/LightCuller.h"
 #include "Aurora/Log.h"
 #include <algorithm>
 #include <cstring>
@@ -144,7 +146,22 @@ namespace Aurora
         int Scene::render(RenderSystem &rs, float aspect, int *outTotal)
         {
             applyPendingRemoves();
+            rs.setSunLight(&mSunLight);
+            rs.setAmbientColour(mAmbientColour);
+
+            // Collected once per frame, regardless of octree/camera state -
+            // both queuing paths (octree hits and the plain tree walk) need
+            // the same full list to run per-object selection (LightCuller)
+            // against, and rs.mLights itself still needs every light too
+            // (DeferredPipeline's own per-light loop, and any shader still
+            // using the older fixed-index ACT_LIGHT_* auto-constants, both
+            // read rs.getLights() directly rather than a per-object subset).
+            std::vector<Light *> allLights;
+            for (GameObject *go : mGameObjects)
+                collectShadowLightsRecursive(go, allLights);
             rs.clearLights();
+            for (Light *l : allLights)
+                rs.addLight(l);
 
             int drawn = 0, total = 0;
             if (mActiveCamera)
@@ -157,11 +174,6 @@ namespace Aurora
 
                 if (mUseOctree && !mOctree.empty())
                 {
-                    // The octree only indexes GameObjects with bounds set, so
-                    // lights (which have none) still need their own walk.
-                    for (GameObject *go : mGameObjects)
-                        collectLightsRecursive(go, rs);
-
                     std::vector<SceneOctreeEntry> hits;
                     mOctree.queryFrustum(frustum, hits);
                     total = (int)hits.size();
@@ -183,7 +195,7 @@ namespace Aurora
                         {
                             MeshRenderer *mr = e.object->getComponent<MeshRenderer>();
                             if (mr && mr->isActive() && mr->getMesh())
-                                queueEntry(e.object, mr, frustum, drawn);
+                                queueEntry(e.object, mr, frustum, allLights, drawn);
                         }
                     }
                 }
@@ -192,7 +204,7 @@ namespace Aurora
                     // One walk instead of two: collects lights and queues
                     // visible MeshRenderers together.
                     for (GameObject *go : mGameObjects)
-                        collectAndQueueRecursive(go, rs, frustum, drawn, total);
+                        collectAndQueueRecursive(go, rs, frustum, allLights, drawn, total);
                 }
 
                 mRenderQueue.sortTransparent(mActiveCamera->getOwner()->getWorldPosition());
@@ -203,35 +215,9 @@ namespace Aurora
                 for (GameObject *go : mGameObjects)
                     renderBatchesRecursive(go, rs, frustum, drawn, total);
             }
-            else
-            {
-                // No camera to cull/queue against, but lights should still
-                // stay current (e.g. a DeferredPipeline light pass reading
-                // rs.getLights() outside this call).
-                for (GameObject *go : mGameObjects)
-                    collectLightsRecursive(go, rs);
-            }
             if (outTotal)
                 *outTotal = total;
             return drawn;
-        }
-
-        void Scene::collectLightsRecursive(GameObject *go, RenderSystem &rs)
-        {
-            if (!go->isActive() || go->isPendingDestroy())
-                return;
-
-            LightComponent *lc = go->getComponent<LightComponent>();
-            if (lc && lc->isActive())
-            {
-                Light &light = lc->getLight();
-                light.setPosition(go->getWorldPosition());
-                light.setDirection(go->getForward());
-                rs.addLight(&light);
-            }
-
-            for (GameObject *child : go->getChildren())
-                collectLightsRecursive(child, rs);
         }
 
         void Scene::collectShadowLightsRecursive(GameObject *go, std::vector<Light *> &outLights)
@@ -252,19 +238,18 @@ namespace Aurora
                 collectShadowLightsRecursive(child, outLights);
         }
 
-        void Scene::collectAndQueueRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn, int &total)
+        void Scene::collectAndQueueRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum,
+                                              const std::vector<Light *> &allLights, int &drawn, int &total)
         {
             if (!go->isActive() || go->isPendingDestroy())
                 return;
 
-            LightComponent *lc = go->getComponent<LightComponent>();
-            if (lc && lc->isActive())
-            {
-                Light &light = lc->getLight();
-                light.setPosition(go->getWorldPosition());
-                light.setDirection(go->getForward());
-                rs.addLight(&light);
-            }
+            // Lights themselves are collected once, up front, in render()
+            // (see allLights there) - not here, so every object's own
+            // per-object light selection (queueEntry -> SelectLightsForObject)
+            // sees the WHOLE scene's lights regardless of tree order,
+            // instead of only whichever lights this same interleaved walk
+            // happened to reach before this particular object.
 
             MeshRenderer *mr = go->getComponent<MeshRenderer>();
             if (mr && mr->isActive() && mr->getMesh())
@@ -272,11 +257,11 @@ namespace Aurora
                 ++total;
                 bool visible = !go->hasBounds() || frustum.ContainsBox(go->getWorldBounds());
                 if (visible)
-                    queueEntry(go, mr, frustum, drawn);
+                    queueEntry(go, mr, frustum, allLights, drawn);
             }
 
             for (GameObject *child : go->getChildren())
-                collectAndQueueRecursive(child, rs, frustum, drawn, total);
+                collectAndQueueRecursive(child, rs, frustum, allLights, drawn, total);
         }
 
         // Pushes go's MeshRenderer submeshes into mRenderQueue. Caller has already
@@ -295,10 +280,27 @@ namespace Aurora
         // re-fetching it here via another getComponent<MeshRenderer>() hash
         // lookup would just repeat work already done this same frame for
         // this same GameObject.
-        void Scene::queueEntry(GameObject *go, MeshRenderer *mr, const Frustum &frustum, int &drawn)
+        void Scene::queueEntry(GameObject *go, MeshRenderer *mr, const Frustum &frustum,
+                                const std::vector<Light *> &allLights, int &drawn)
         {
             const Mat4 &world = go->getWorldTransform();
             const std::vector<SubMesh *> &subMeshes = mr->getMesh()->getSubMeshes();
+
+            // Per-object light selection (Fase B - see LightCuller.h): picked
+            // once per object (not per submesh - every submesh of the same
+            // object shares one light list), against the object's own world
+            // bounds, or a huge fallback box for the rare bounds-less object
+            // (still lets the always-on directional sun through).
+            static const float kHuge = 1.0e8f;
+            BoundingBox lightTestBounds = go->hasBounds()
+                ? go->getWorldBounds()
+                : BoundingBox(go->getWorldPosition() - Vec3(kHuge, kHuge, kHuge),
+                               go->getWorldPosition() + Vec3(kHuge, kHuge, kHuge));
+            std::vector<Light *> selectedLights;
+            SelectLightsForObject(lightTestBounds, allLights, static_cast<int>(AURORA_MAX_LIGHTS), selectedLights);
+            Light *const *lightsPtr = selectedLights.empty() ? nullptr : selectedLights.data();
+            int lightCount = static_cast<int>(selectedLights.size());
+
             bool anyQueued = false;
             for (size_t i = 0; i < subMeshes.size(); ++i)
             {
@@ -322,10 +324,12 @@ namespace Aurora
                 // convention for "transparent" (see RenderQueue.h).
                 const std::vector<Pass *> &passes = mat->getTechnique()->getPasses();
                 bool transparent = !passes.empty() && passes.front()->getBlendEnabled();
+                const Mat4* bonePalette = mr->getBonePalette();
+                int boneCount = mr->getBoneCount();
                 if (transparent)
-                    mRenderQueue.addTransparent(subMeshes[i], mat, world);
+                    mRenderQueue.addTransparent(subMeshes[i], mat, world, lightsPtr, lightCount, bonePalette, boneCount);
                 else
-                    mRenderQueue.addOpaque(subMeshes[i], mat, world);
+                    mRenderQueue.addOpaque(subMeshes[i], mat, world, lightsPtr, lightCount, bonePalette, boneCount);
                 anyQueued = true;
             }
             if (anyQueued) ++drawn;
@@ -764,6 +768,13 @@ namespace Aurora
                         if (!caster) caster = genericCaster;
                         if (!caster) continue;
 
+                        // Same GPU-skinning palette this object's forward
+                        // draw uses (SkeletalAnimatorComponent ->
+                        // MeshRenderer::setBonePalette) - without this the
+                        // caster pass draws bind-pose geometry (raw aPos),
+                        // so an animated mesh's shadow stays frozen while the
+                        // lit mesh itself deforms correctly.
+                        rs.setBonePalette(mr->getBonePalette(), mr->getBoneCount());
                         rs.setModel(world);
                         rs.renderSubMesh(subMeshes[i], caster);
                         ++drawn;
@@ -775,12 +786,14 @@ namespace Aurora
                 renderShadowCastersRecursive(child, rs, cascadeFrustum, genericCaster, drawn);
         }
 
-        void Scene::updateShadowMaps(RenderSystem &rs, const Vec3 &lightDir, CascadedShadowMap &csm,
+        void Scene::updateShadowMaps(RenderSystem &rs, CascadedShadowMap &csm,
                                      Material *casterMaterial, float aspect, float lambda,
                                      ShadowFitMode fitMode)
         {
             if (!mActiveCamera)
                 return;
+
+            const Vec3 &lightDir = mSunLight.getDirection();
 
             applyPendingRemoves();
 
@@ -927,6 +940,34 @@ namespace Aurora
                                 BoundingBox b = BoundingBox::TransformBoundingBox(sm->getBoundingBox(), world);
                                 mDebugBatch->DrawWireBox(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z);
                             }
+                        }
+                    }
+                }
+            }
+
+            // Skeleton debug draw (bone lines, yellow) - replaces the
+            // hand-rolled per-demo draw CSShadowsDemo used to do (BatchRenderer
+            // 3D pass, world transform, bone_count() loop) with one reusable
+            // Scene-level path any skinned GameObject can opt into via
+            // GOF_DEBUG_DRAW_SKELETON, same flag-driven pattern as
+            // GOF_DEBUG_DRAW_BOUNDS above.
+            if (go->getFlag(GOF_DEBUG_DRAW_SKELETON))
+            {
+                if (SkeletalAnimatorComponent *anim = go->getComponent<SkeletalAnimatorComponent>())
+                {
+                    if (anim->getSkeletalMesh())
+                    {
+                        const Skeleton &skel = anim->getSkeletalMesh()->getSkeleton();
+                        const std::vector<Mat4> &globals = anim->getGlobals();
+                        const Mat4 &world = go->getWorldTransform();
+                        mDebugBatch->SetColor((unsigned char)255, (unsigned char)220, (unsigned char)80, (unsigned char)255);
+                        for (int i = 0; i < skel.bone_count() && i < (int)globals.size(); ++i)
+                        {
+                            int parent = skel.bone(i).parent;
+                            if (parent < 0) continue;
+                            Vec4 p0 = world * Vec4(globals[(size_t)i].c[3][0], globals[(size_t)i].c[3][1], globals[(size_t)i].c[3][2], 1.0f);
+                            Vec4 p1 = world * Vec4(globals[(size_t)parent].c[3][0], globals[(size_t)parent].c[3][1], globals[(size_t)parent].c[3][2], 1.0f);
+                            mDebugBatch->DrawLine3D(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
                         }
                     }
                 }

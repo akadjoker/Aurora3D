@@ -18,6 +18,8 @@
 #include "Aurora/UI/Widgets/EditBox.h"
 #include "Aurora/UI/Widgets/FileOpenDialog.h"
 #include "Aurora/UI/Widgets/Toolbar.h"
+#include "Aurora/UI/Widgets/Menu.h"
+#include "Aurora/UI/Widgets/ContextMenu.h"
 #include "Aurora/Platform/Input.h"
 #include "Aurora/UI/EventReceiver.h"
 #include "SDLPlatformWindow.h"
@@ -40,6 +42,8 @@ public:
     Aurora::UI::Button* selectFolderButton = nullptr;
     Aurora::UI::Button* openImageButton = nullptr;
     Aurora::UI::StaticText* fileResultLabel = nullptr;
+    Aurora::UI::Menu* menu = nullptr;
+    Aurora::UI::StaticText* menuResultLabel = nullptr;
     int clickCount = 0;
 
     virtual bool onEvent(const Aurora::UI::Event& event) override
@@ -83,6 +87,29 @@ public:
         if (event.type == Aurora::UI::EventType::FileDialogCancelled)
         {
             printf("FileOpenDialog: cancelled\n");
+            return true;
+        }
+
+        if (event.type == Aurora::UI::EventType::MenuItemSelected)
+        {
+            Aurora::UI::ContextMenu* menu = dynamic_cast<Aurora::UI::ContextMenu*>(event.caller);
+            if (menu)
+            {
+                int idx = menu->getSelectedItem();
+                int cmd = menu->getItemCommandId(idx);
+                const std::string& text = menu->getItemText(idx);
+                char buf[128];
+                snprintf(buf, sizeof(buf), "Menu: %s (cmd=%d)", text.c_str(), cmd);
+                if (menuResultLabel)
+                    menuResultLabel->setText(buf);
+                printf("MenuItemSelected: '%s' cmd=%d\n", text.c_str(), cmd);
+            }
+            return true;
+        }
+
+        if (event.type == Aurora::UI::EventType::MenuClosed)
+        {
+            printf("Menu closed\n");
             return true;
         }
 
@@ -218,7 +245,39 @@ int main(int, char**)
     Aurora::Platform::SDLClipboardProvider clipboard;
     gui.setClipboardProvider(&clipboard);
 
-    // Toolbar demo: docks to the top, full width.
+    // Menu bar demo (File / Edit / Help) - sits at the very top of the window.
+    Aurora::UI::Menu* menu = gui.addMenu(nullptr, 1000);
+    if (menu)
+    {
+        int fileIdx = menu->addItem("File", 100, true, true);
+        Aurora::UI::ContextMenu* fileMenu = menu->getSubMenu(fileIdx);
+        if (fileMenu)
+        {
+            fileMenu->addItem("New", 101);
+            fileMenu->addItem("Open", 102);
+            fileMenu->addItem("Save", 103);
+            fileMenu->addSeparator();
+            fileMenu->addItem("Exit", 104);
+        }
+
+        int editIdx = menu->addItem("Edit", 200, true, true);
+        Aurora::UI::ContextMenu* editMenu = menu->getSubMenu(editIdx);
+        if (editMenu)
+        {
+            editMenu->addItem("Cut", 201);
+            editMenu->addItem("Copy", 202);
+            editMenu->addItem("Paste", 203);
+        }
+
+        int helpIdx = menu->addItem("Help", 300, true, true);
+        Aurora::UI::ContextMenu* helpMenu = menu->getSubMenu(helpIdx);
+        if (helpMenu)
+        {
+            helpMenu->addItem("About", 301);
+        }
+    }
+
+    // Toolbar demo: docks below the menu bar, full width.
     Aurora::UI::Toolbar* toolbar = gui.addToolbar();
     if (toolbar)
     {
@@ -230,6 +289,9 @@ int main(int, char**)
         toolbar->addButton(54, "Copy");
         toolbar->addButton(55, "Paste");
     }
+
+    Aurora::UI::StaticText* menuResultLabel = gui.addStaticText(
+        "Menu: (none)", IntRect(10, 70, 300, 24), nullptr, 1001);
 
     // Button in the center
     Aurora::UI::Button* button = gui.addButton(
@@ -345,6 +407,8 @@ int main(int, char**)
     receiver.selectFolderButton = selectFolderButton;
     receiver.openImageButton = openImageButton;
     receiver.fileResultLabel = fileResultLabel;
+    receiver.menu = menu;
+    receiver.menuResultLabel = menuResultLabel;
     gui.setEventReceiver(&receiver);
 
     Clock::time_point last = Clock::now();

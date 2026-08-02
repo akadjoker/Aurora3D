@@ -6,9 +6,12 @@ uniform sampler2D uNormalTex;
 uniform sampler2D uDepthTex;
 uniform mat4 uInvViewProj;
 
-uniform vec3 uLightPosition;
+uniform vec3 uLightPosition;  // world space (direction, negated, for LT_DIRECTIONAL)
+uniform vec3 uLightDirection; // world space, normalized - meaningful for spot/directional
 uniform vec3 uLightColour;
 uniform vec4 uLightAttenuation; // range, constant, linear, quadratic
+uniform float uLightType;       // 0=point, 1=directional, 2=spot - matches Light.h's LightType
+uniform vec2 uLightSpotCos;     // x=inner cos, y=outer cos
 
 void main()
 {
@@ -20,12 +23,30 @@ void main()
     vec3 albedo = texture(uAlbedoTex, vUV).rgb;
     vec3 N = normalize(texture(uNormalTex, vUV).rgb);
 
-    vec3 toLight = uLightPosition - worldPos;
-    float dist = length(toLight);
-    vec3 L = toLight / max(dist, 0.0001);
+    vec3 L;
+    float atten = 1.0;
+    if (uLightType > 0.5 && uLightType < 1.5)
+    {
+        // Directional: uLightPosition already holds -direction (see
+        // RenderPipeline.cpp's DeferredPipeline::render).
+        L = normalize(uLightPosition);
+    }
+    else
+    {
+        vec3 toLight = uLightPosition - worldPos;
+        float dist = length(toLight);
+        L = toLight / max(dist, 0.0001);
+        atten = 1.0 / max(uLightAttenuation.y + uLightAttenuation.z * dist + uLightAttenuation.w * dist * dist, 0.0001);
+        if (uLightAttenuation.x > 0.0)
+            atten *= clamp(1.0 - (dist / uLightAttenuation.x), 0.0, 1.0);
+
+        if (uLightType > 1.5) // spot
+        {
+            float cosAngle = dot(-L, normalize(uLightDirection));
+            atten *= smoothstep(uLightSpotCos.y, uLightSpotCos.x, cosAngle);
+        }
+    }
 
     float diff = max(dot(N, L), 0.0);
-    float atten = 1.0 / max(uLightAttenuation.y + uLightAttenuation.z * dist + uLightAttenuation.w * dist * dist, 0.0001);
-
     FragColor = vec4(albedo * uLightColour * diff * atten, 1.0);
 }

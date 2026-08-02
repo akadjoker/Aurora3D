@@ -12,6 +12,8 @@
 #include "Aurora/UI/Widgets/FileListView.h"
 #include "Aurora/UI/Widgets/Image.h"
 #include "Aurora/UI/Widgets/Toolbar.h"
+#include "Aurora/UI/Widgets/ContextMenu.h"
+#include "Aurora/UI/Widgets/Menu.h"
 #include "Aurora/FileSystem.h"
 #include "Aurora/Batch.h"
 
@@ -282,11 +284,14 @@ bool Environment::setFocus(Element* element)
     if (element == mFocus)
         return true;
 
+    Element* oldFocus = mFocus;
+
     if (mFocus)
     {
         Event evt;
         evt.type = EventType::ElementFocusLost;
         evt.caller = mFocus;
+        evt.related = element;
         mFocus->onEvent(evt);
     }
 
@@ -297,10 +302,27 @@ bool Environment::setFocus(Element* element)
         Event evt;
         evt.type = EventType::ElementFocused;
         evt.caller = mFocus;
+        evt.related = oldFocus;
         mFocus->onEvent(evt);
     }
 
+    // Menu bars and open context menus must stay on top of regular widgets
+    // (windows, buttons, etc.) even when those widgets gain focus.
+    bringMenusToFront();
+
     return true;
+}
+
+void Environment::bringMenusToFront()
+{
+    if (!mRoot)
+        return;
+
+    for (Element* child : mRoot->getChildren())
+    {
+        if (dynamic_cast<Menu*>(child) || dynamic_cast<ContextMenu*>(child))
+            mRoot->bringToFront(child);
+    }
 }
 
 bool Environment::removeFocus(Element* element)
@@ -508,6 +530,25 @@ Toolbar* Environment::addToolbar(Element* parent, int id)
 
     Element* p = parent ? parent : mRoot.get();
     return new Toolbar(this, p, id);
+}
+
+ContextMenu* Environment::addContextMenu(const IntRect& rect, Element* parent, int id)
+{
+    if (!mRoot)
+        return nullptr;
+
+    Element* p = parent ? parent : mRoot.get();
+    return new ContextMenu(this, p, id, rect, true, true);
+}
+
+Menu* Environment::addMenu(Element* parent, int id)
+{
+    if (!mRoot)
+        return nullptr;
+
+    Element* p = parent ? parent : mRoot.get();
+    IntRect rect(0, 0, p->getAbsoluteRect().width, 0);
+    return new Menu(this, p, id, rect);
 }
 
 } // namespace UI

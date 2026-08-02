@@ -2,6 +2,7 @@
 #define __Aurora_Scene_MeshRenderer_H__
 
 #include "Aurora/Scene/Component.h"
+#include "Aurora/Math.h"
 #include <vector>
 
 namespace Aurora
@@ -56,11 +57,24 @@ public:
     Material* getShadowCasterMaterial(size_t subMeshIndex) const;
     void setShadowCasterMaterial(Material* mat);
 
+    // GPU skinning palette (global * inverseBind per bone, see
+    // Skeleton::evaluate) - set every frame by this GameObject's
+    // SkeletalAnimatorComponent, read by Scene::queueEntry when it queues
+    // this renderer's submeshes so RenderPipeline can upload it (uBoneMatrices[])
+    // right before the draw call, same per-item-uniform pattern already used
+    // for per-object light selection. Not owned here - the palette buffer
+    // lives in the SkeletalAnimatorComponent, this is just a view onto it.
+    void setBonePalette(const Mat4* palette, int count) { mBonePalette = palette; mBoneCount = count; }
+    const Mat4* getBonePalette() const { return mBonePalette; }
+    int getBoneCount() const { return mBoneCount; }
+
 private:
     Mesh* mMesh = nullptr;
     std::vector<Material*> mMaterials;
     std::vector<Material*> mLitMaterials;
     std::vector<Material*> mShadowCasterMaterials;
+    const Mat4* mBonePalette = nullptr;
+    int mBoneCount = 0;
 };
 
 } // namespace Scene

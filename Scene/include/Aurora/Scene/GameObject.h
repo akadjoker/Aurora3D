@@ -26,6 +26,7 @@ namespace Aurora
             GOF_DEBUG_DRAW_BOUNDS = 1u << 4,
             GOF_DEBUG_DRAW_SUB_BOUNDS = 1u << 5,
             GOF_STATIC            = 1u << 6,
+            GOF_DEBUG_DRAW_SKELETON = 1u << 7,
         };
 
         class GameObject
