@@ -54,6 +54,13 @@ private:
     bool mClip;
     bool mDrawBack;
     ScrollBar* mScrollBar;
+
+    // Double-click-style "select again" detection (same item, within a short
+    // window) — mirrors Irrlicht's CGUIListBox::selectNew, which is what
+    // lets a second click on the same row (e.g. entering a folder) fire
+    // ListBoxSelectedAgain instead of doing nothing.
+    double mLastClickTime;
+    int mLastClickIndex;
 };
 
 } // namespace UI

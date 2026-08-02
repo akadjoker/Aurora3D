@@ -123,13 +123,7 @@ void ComboBox::closeMenu()
     if (mSelected >= 0 && mSelected < static_cast<int>(mItems.size()))
         mSelected = toDelete->getSelected();
 
-    // The environment's focus is almost always still sitting on the
-    // listbox we're about to delete - move focus off it explicitly (while
-    // it's still alive, so ElementFocusLost has a real object to fire on)
-    // before destroying it. Deleting it first and only calling
-    // setFocus(this) afterward leaves Environment::mFocus dangling at the
-    // freed listbox for the duration of that call - a use-after-free the
-    // moment it tries to notify the "old" focus.
+ 
     mEnvironment->removeFocus(toDelete);
 
     toDelete->setVisible(false);
@@ -261,12 +255,15 @@ void ComboBox::draw()
     BatchRenderer* batch = mEnvironment->getBatchRenderer();
     if (!skin || !batch)
         return;
+    applyClip(batch);
 
     bool focused = mEnvironment->getFocus() == this ||
                    (mListBox && mEnvironment->getFocus() == mListBox);
 
-    // Draw sunken frame.
-    skin->drawSunkenPane(skin->getColor(DefaultColor::HighLight), true, true,
+ 
+    Color paneColor = focused ? skin->getColor(DefaultColor::Highlight)
+                              : skin->getColor(DefaultColor::Face);
+    skin->drawSunkenPane(paneColor, true, true,
                           mAbsoluteRect, &mAbsoluteClippingRect);
 
     // Draw selected text with a small offset.

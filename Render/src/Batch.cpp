@@ -83,6 +83,7 @@ BatchRenderer::BatchRenderer()
     , mWhiteTexture(0)
     , mFontTexture(0)
     , mStateCache(nullptr)
+    , mClipEnabled(false)
 {
     memset(&mStats, 0, sizeof(mStats));
     memset(mCurrentTexcoord, 0, sizeof(mCurrentTexcoord));
@@ -310,6 +311,216 @@ void BatchRenderer::SetDefault3DState()
 }
 
 // ---------------------------------------------------------------------------
+// Soft clip
+// ---------------------------------------------------------------------------
+
+void BatchRenderer::SetClipRect(float x, float y, float width, float height)
+{
+    mClipRect.Set(x, y, width, height);
+    mClipEnabled = true;
+}
+
+void BatchRenderer::SetClipRect(const FloatRect& rect)
+{
+    mClipRect = rect;
+    mClipEnabled = true;
+}
+
+void BatchRenderer::ClearClipRect()
+{
+    mClipEnabled = false;
+}
+
+// Sutherland-Hodgman: clips a convex polygon (with UV) against the current
+// clip rect, one half-plane at a time. `out` must hold at least inCount+4
+// vertices (each pass can add at most one vertex per edge crossed). Returns
+// the number of vertices written to `out` (0 if fully clipped away).
+int BatchRenderer::ClipPolygonToRect(const ClipVertex* in, int inCount, ClipVertex* out) const
+{
+    const float minX = mClipRect.x;
+    const float minY = mClipRect.y;
+    const float maxX = mClipRect.x + mClipRect.width;
+    const float maxY = mClipRect.y + mClipRect.height;
+
+    ClipVertex tmp[16];
+    const ClipVertex* src = in;
+    int srcCount = inCount;
+
+    // Each plane clips `src` -> `dst`, then dst becomes the next src.
+    for (int plane = 0; plane < 4; ++plane)
+    {
+        ClipVertex* dst = (plane % 2 == 0) ? tmp : out;
+        int dstCount = 0;
+
+        for (int i = 0; i < srcCount; ++i)
+        {
+            const ClipVertex& cur  = src[i];
+            const ClipVertex& prev = src[(i + srcCount - 1) % srcCount];
+
+            bool curIn = false, prevIn = false;
+            switch (plane)
+            {
+                case 0: curIn = cur.x >= minX; prevIn = prev.x >= minX; break; // left
+                case 1: curIn = cur.x <= maxX; prevIn = prev.x <= maxX; break; // right
+                case 2: curIn = cur.y >= minY; prevIn = prev.y >= minY; break; // top
+                case 3: curIn = cur.y <= maxY; prevIn = prev.y <= maxY; break; // bottom
+            }
+
+            if (curIn != prevIn)
+            {
+                // Edge crosses the plane — interpolate the intersection point.
+                float t = 0.f;
+                switch (plane)
+                {
+                    case 0: t = (minX - prev.x) / (cur.x - prev.x); break;
+                    case 1: t = (maxX - prev.x) / (cur.x - prev.x); break;
+                    case 2: t = (minY - prev.y) / (cur.y - prev.y); break;
+                    case 3: t = (maxY - prev.y) / (cur.y - prev.y); break;
+                }
+                ClipVertex isect;
+                isect.x = prev.x + t * (cur.x - prev.x);
+                isect.y = prev.y + t * (cur.y - prev.y);
+                isect.u = prev.u + t * (cur.u - prev.u);
+                isect.v = prev.v + t * (cur.v - prev.v);
+                if (dstCount < 16) dst[dstCount++] = isect;
+            }
+            if (curIn)
+            {
+                if (dstCount < 16) dst[dstCount++] = cur;
+            }
+        }
+
+        src = dst;
+        srcCount = dstCount;
+        if (srcCount == 0) return 0;
+    }
+
+    // If we ended on `tmp` (odd number of planes before the last), copy to out.
+    if (src == tmp)
+    {
+        for (int i = 0; i < srcCount; ++i) out[i] = tmp[i];
+    }
+    return srcCount;
+}
+
+// Liang-Barsky line-clip against the current clip rect. Returns false if the
+// segment lies entirely outside (nothing to draw).
+bool BatchRenderer::ClipSegmentToRect(float& x0, float& y0, float& x1, float& y1) const
+{
+    const float minX = mClipRect.x;
+    const float minY = mClipRect.y;
+    const float maxX = mClipRect.x + mClipRect.width;
+    const float maxY = mClipRect.y + mClipRect.height;
+
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float tMin = 0.f, tMax = 1.f;
+
+    float p[4] = { -dx, dx, -dy, dy };
+    float q[4] = { x0 - minX, maxX - x0, y0 - minY, maxY - y0 };
+
+    for (int i = 0; i < 4; ++i)
+    {
+        if (p[i] == 0.f)
+        {
+            if (q[i] < 0.f) return false; // parallel and outside
+        }
+        else
+        {
+            float t = q[i] / p[i];
+            if (p[i] < 0.f) tMin = Max(tMin, t);
+            else            tMax = Min(tMax, t);
+        }
+    }
+
+    if (tMin > tMax) return false;
+
+    float nx0 = x0 + tMin * dx, ny0 = y0 + tMin * dy;
+    float nx1 = x0 + tMax * dx, ny1 = y0 + tMax * dy;
+    x0 = nx0; y0 = ny0; x1 = nx1; y1 = ny1;
+    return true;
+}
+
+void BatchRenderer::SubmitClippedQuad(float x0, float y0, float x1, float y1,
+                                      float x2, float y2, float x3, float y3)
+{
+    ClipVertex in[4] = {
+        { x0, y0, 0.f, 0.f },
+        { x1, y1, 1.f, 0.f },
+        { x2, y2, 1.f, 1.f },
+        { x3, y3, 0.f, 1.f },
+    };
+    ClipVertex out[16];
+    int n = ClipPolygonToRect(in, 4, out);
+    if (n < 3) return;
+
+    // Fan-triangulate the resulting convex polygon.
+    for (int i = 1; i + 1 < n; ++i)
+    {
+        SubmitVertex(out[0].x, out[0].y, 0.f, out[0].u, out[0].v);
+        SubmitVertex(out[i].x, out[i].y, 0.f, out[i].u, out[i].v);
+        SubmitVertex(out[i + 1].x, out[i + 1].y, 0.f, out[i + 1].u, out[i + 1].v);
+    }
+}
+
+void BatchRenderer::SubmitClippedLine(float x0, float y0, float x1, float y1)
+{
+    if (!ClipSegmentToRect(x0, y0, x1, y1)) return;
+    SubmitVertex(x0, y0, 0.f);
+    SubmitVertex(x1, y1, 0.f);
+}
+
+void BatchRenderer::EmitLine(float x0, float y0, float x1, float y1)
+{
+    if (mClipEnabled)
+    {
+        float z0 = 0.f, z1 = 0.f;
+        ApplyTransform(x0, y0, z0);
+        ApplyTransform(x1, y1, z1);
+        SubmitClippedLine(x0, y0, x1, y1);
+    }
+    else
+    {
+        Vertex2(x0, y0);
+        Vertex2(x1, y1);
+    }
+}
+
+void BatchRenderer::EmitTriangle(float x0, float y0, float x1, float y1, float x2, float y2)
+{
+    EmitTexturedTriangle(x0, y0, 0.f, 0.f, x1, y1, 0.f, 0.f, x2, y2, 0.f, 0.f);
+}
+
+void BatchRenderer::EmitTexturedTriangle(float x0, float y0, float u0, float v0,
+                                         float x1, float y1, float u1, float v1,
+                                         float x2, float y2, float u2, float v2)
+{
+    if (mClipEnabled)
+    {
+        float z0 = 0.f, z1 = 0.f, z2 = 0.f;
+        ApplyTransform(x0, y0, z0);
+        ApplyTransform(x1, y1, z1);
+        ApplyTransform(x2, y2, z2);
+
+        ClipVertex in[3] = { { x0, y0, u0, v0 }, { x1, y1, u1, v1 }, { x2, y2, u2, v2 } };
+        ClipVertex out[16];
+        int n = ClipPolygonToRect(in, 3, out);
+        for (int i = 1; i + 1 < n; ++i)
+        {
+            SubmitVertex(out[0].x, out[0].y, 0.f, out[0].u, out[0].v);
+            SubmitVertex(out[i].x, out[i].y, 0.f, out[i].u, out[i].v);
+            SubmitVertex(out[i + 1].x, out[i + 1].y, 0.f, out[i + 1].u, out[i + 1].v);
+        }
+    }
+    else
+    {
+        SetTexcoord(u0, v0); Vertex2(x0, y0);
+        SetTexcoord(u1, v1); Vertex2(x1, y1);
+        SetTexcoord(u2, v2); Vertex2(x2, y2);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Immediate mode vertex submission
 // ---------------------------------------------------------------------------
 
@@ -399,8 +610,18 @@ void BatchRenderer::DrawLine(float x0, float y0, float x1, float y1)
 {
     SetTextureId(mWhiteTexture);
     Begin(MODE_LINES);
-    Vertex2(x0, y0);
-    Vertex2(x1, y1);
+    if (mClipEnabled)
+    {
+        float z = 0.f;
+        ApplyTransform(x0, y0, z); z = 0.f;
+        ApplyTransform(x1, y1, z);
+        SubmitClippedLine(x0, y0, x1, y1);
+    }
+    else
+    {
+        Vertex2(x0, y0);
+        Vertex2(x1, y1);
+    }
     End();
 }
 
@@ -408,9 +629,7 @@ void BatchRenderer::DrawTriangle(float x1, float y1, float x2, float y2, float x
 {
     SetTextureId(mWhiteTexture);
     Begin(MODE_TRIANGLES);
-    Vertex2(x1, y1);
-    Vertex2(x2, y2);
-    Vertex2(x3, y3);
+    EmitTriangle(x1, y1, x2, y2, x3, y3);
     End();
 }
 
@@ -420,25 +639,57 @@ void BatchRenderer::DrawRect(float x, float y, float width, float height, bool f
     if (fill)
     {
         Begin(MODE_TRIANGLES);
-        Vertex2(x, y);
-        Vertex2(x + width, y);
-        Vertex2(x, y + height);
-        Vertex2(x + width, y);
-        Vertex2(x + width, y + height);
-        Vertex2(x, y + height);
+        if (mClipEnabled)
+        {
+            float x0 = x,         y0 = y,          z0 = 0.f;
+            float x1 = x + width, y1 = y,          z1 = 0.f;
+            float x2 = x + width, y2 = y + height, z2 = 0.f;
+            float x3 = x,         y3 = y + height, z3 = 0.f;
+            ApplyTransform(x0, y0, z0);
+            ApplyTransform(x1, y1, z1);
+            ApplyTransform(x2, y2, z2);
+            ApplyTransform(x3, y3, z3);
+            SubmitClippedQuad(x0, y0, x1, y1, x2, y2, x3, y3);
+        }
+        else
+        {
+            Vertex2(x, y);
+            Vertex2(x + width, y);
+            Vertex2(x, y + height);
+            Vertex2(x + width, y);
+            Vertex2(x + width, y + height);
+            Vertex2(x, y + height);
+        }
         End();
     }
     else
     {
         Begin(MODE_LINES);
-        Vertex2(x, y);
-        Vertex2(x + width, y);
-        Vertex2(x + width, y);
-        Vertex2(x + width, y + height);
-        Vertex2(x + width, y + height);
-        Vertex2(x, y + height);
-        Vertex2(x, y + height);
-        Vertex2(x, y);
+        if (mClipEnabled)
+        {
+            float corners[4][2] = {
+                { x, y }, { x + width, y }, { x + width, y + height }, { x, y + height }
+            };
+            for (int i = 0; i < 4; ++i)
+            {
+                float x0 = corners[i][0],           y0 = corners[i][1],           z0 = 0.f;
+                float x1 = corners[(i + 1) % 4][0], y1 = corners[(i + 1) % 4][1], z1 = 0.f;
+                ApplyTransform(x0, y0, z0);
+                ApplyTransform(x1, y1, z1);
+                SubmitClippedLine(x0, y0, x1, y1);
+            }
+        }
+        else
+        {
+            Vertex2(x, y);
+            Vertex2(x + width, y);
+            Vertex2(x + width, y);
+            Vertex2(x + width, y + height);
+            Vertex2(x + width, y + height);
+            Vertex2(x, y + height);
+            Vertex2(x, y + height);
+            Vertex2(x, y);
+        }
         End();
     }
 }
@@ -468,8 +719,7 @@ void BatchRenderer::DrawCircle(float cx, float cy, float radius, int segments)
         float x2 = cx + cosf(angle2) * radius;
         float y2 = cy + sinf(angle2) * radius;
 
-        Vertex2(x1, y1);
-        Vertex2(x2, y2);
+        EmitLine(x1, y1, x2, y2);
     }
     End();
 }
@@ -483,8 +733,7 @@ void BatchRenderer::DrawPolyline(const float* xyPairs, int pointCount)
     Begin(MODE_LINES);
     for (int i = 0; i < pointCount - 1; ++i)
     {
-        Vertex2(xyPairs[i * 2], xyPairs[i * 2 + 1]);
-        Vertex2(xyPairs[(i + 1) * 2], xyPairs[(i + 1) * 2 + 1]);
+        EmitLine(xyPairs[i * 2], xyPairs[i * 2 + 1], xyPairs[(i + 1) * 2], xyPairs[(i + 1) * 2 + 1]);
     }
     End();
 }
@@ -498,8 +747,8 @@ void BatchRenderer::DrawThickLine(float x0, float y0, float x1, float y1, float 
     float ny =  dx / len * thickness * 0.5f;
     SetTextureId(mWhiteTexture);
     Begin(MODE_TRIANGLES);
-    Vertex2(x0 + nx, y0 + ny); Vertex2(x0 - nx, y0 - ny); Vertex2(x1 - nx, y1 - ny);
-    Vertex2(x0 + nx, y0 + ny); Vertex2(x1 - nx, y1 - ny); Vertex2(x1 + nx, y1 + ny);
+    EmitTriangle(x0 + nx, y0 + ny, x0 - nx, y0 - ny, x1 - nx, y1 - ny);
+    EmitTriangle(x0 + nx, y0 + ny, x1 - nx, y1 - ny, x1 + nx, y1 + ny);
     End();
 }
 
@@ -514,9 +763,9 @@ void BatchRenderer::DrawEllipse(float cx, float cy, float rx, float ry, bool fil
         for (int i = 0; i < segments; ++i)
         {
             float a0 = i * step, a1 = (i + 1) * step;
-            Vertex2(cx, cy);
-            Vertex2(cx + rx * cosf(a0), cy + ry * sinf(a0));
-            Vertex2(cx + rx * cosf(a1), cy + ry * sinf(a1));
+            EmitTriangle(cx, cy,
+                         cx + rx * cosf(a0), cy + ry * sinf(a0),
+                         cx + rx * cosf(a1), cy + ry * sinf(a1));
         }
         End();
     }
@@ -526,8 +775,8 @@ void BatchRenderer::DrawEllipse(float cx, float cy, float rx, float ry, bool fil
         for (int i = 0; i < segments; ++i)
         {
             float a0 = i * step, a1 = (i + 1) * step;
-            Vertex2(cx + rx * cosf(a0), cy + ry * sinf(a0));
-            Vertex2(cx + rx * cosf(a1), cy + ry * sinf(a1));
+            EmitLine(cx + rx * cosf(a0), cy + ry * sinf(a0),
+                     cx + rx * cosf(a1), cy + ry * sinf(a1));
         }
         End();
     }
@@ -543,8 +792,8 @@ void BatchRenderer::DrawArc(float cx, float cy, float radius, float startDeg, fl
     for (int i = 0; i < segments; ++i)
     {
         float t0 = a0 + i * step, t1 = a0 + (i + 1) * step;
-        Vertex2(cx + radius * cosf(t0), cy + radius * sinf(t0));
-        Vertex2(cx + radius * cosf(t1), cy + radius * sinf(t1));
+        EmitLine(cx + radius * cosf(t0), cy + radius * sinf(t0),
+                 cx + radius * cosf(t1), cy + radius * sinf(t1));
     }
     End();
 }
@@ -564,8 +813,8 @@ void BatchRenderer::DrawRing(float cx, float cy, float rInner, float rOuter, boo
             float ox0 = cx + rOuter * cosf(a0), oy0 = cy + rOuter * sinf(a0);
             float ix1 = cx + rInner * cosf(a1), iy1 = cy + rInner * sinf(a1);
             float ox1 = cx + rOuter * cosf(a1), oy1 = cy + rOuter * sinf(a1);
-            Vertex2(ix0, iy0); Vertex2(ox0, oy0); Vertex2(ox1, oy1);
-            Vertex2(ix0, iy0); Vertex2(ox1, oy1); Vertex2(ix1, iy1);
+            EmitTriangle(ix0, iy0, ox0, oy0, ox1, oy1);
+            EmitTriangle(ix0, iy0, ox1, oy1, ix1, iy1);
         }
         End();
     }
@@ -588,9 +837,9 @@ void BatchRenderer::DrawPolygon(float cx, float cy, int sides, float radius, flo
         for (int i = 0; i < sides; ++i)
         {
             float a0 = rot + i * step, a1 = rot + (i + 1) * step;
-            Vertex2(cx, cy);
-            Vertex2(cx + radius * cosf(a0), cy + radius * sinf(a0));
-            Vertex2(cx + radius * cosf(a1), cy + radius * sinf(a1));
+            EmitTriangle(cx, cy,
+                         cx + radius * cosf(a0), cy + radius * sinf(a0),
+                         cx + radius * cosf(a1), cy + radius * sinf(a1));
         }
         End();
     }
@@ -600,8 +849,8 @@ void BatchRenderer::DrawPolygon(float cx, float cy, int sides, float radius, flo
         for (int i = 0; i < sides; ++i)
         {
             float a0 = rot + i * step, a1 = rot + (i + 1) * step;
-            Vertex2(cx + radius * cosf(a0), cy + radius * sinf(a0));
-            Vertex2(cx + radius * cosf(a1), cy + radius * sinf(a1));
+            EmitLine(cx + radius * cosf(a0), cy + radius * sinf(a0),
+                     cx + radius * cosf(a1), cy + radius * sinf(a1));
         }
         End();
     }
@@ -913,7 +1162,7 @@ void BatchRenderer::DrawTexture(unsigned int textureId,
         dstY = 0.0f;
     }
 
-    Begin(MODE_QUADS);
+    Begin(MODE_TRIANGLES);
 
     float u0 = srcX, v0 = srcY;
     float u1 = srcX + srcW, v1 = srcY + srcH;
@@ -924,17 +1173,12 @@ void BatchRenderer::DrawTexture(unsigned int textureId,
         u1 = 1.0f; v1 = 1.0f;
     }
 
-    SetTexcoord(u0, v0);
-    Vertex2(dstX, dstY);
-
-    SetTexcoord(u1, v0);
-    Vertex2(dstX + dstW, dstY);
-
-    SetTexcoord(u1, v1);
-    Vertex2(dstX + dstW, dstY + dstH);
-
-    SetTexcoord(u0, v1);
-    Vertex2(dstX, dstY + dstH);
+    EmitTexturedTriangle(dstX, dstY, u0, v0,
+                         dstX + dstW, dstY, u1, v0,
+                         dstX + dstW, dstY + dstH, u1, v1);
+    EmitTexturedTriangle(dstX, dstY, u0, v0,
+                         dstX + dstW, dstY + dstH, u1, v1,
+                         dstX, dstY + dstH, u0, v1);
 
     End();
 
@@ -1297,12 +1541,17 @@ void BatchRenderer::SetupFontTexture()
 
 void BatchRenderer::SubmitVertex(float x, float y, float z)
 {
-    Vertex v;
-    v.x = x; v.y = y; v.z = z;
-    v.u = mCurrentTexcoord[0];
-    v.v = mCurrentTexcoord[1];
-    UnpackColor(mCurrentColor, v.r, v.g, v.b, v.a);
-    mVertices.push_back(v);
+    SubmitVertex(x, y, z, mCurrentTexcoord[0], mCurrentTexcoord[1]);
+}
+
+void BatchRenderer::SubmitVertex(float x, float y, float z, float u, float v)
+{
+    Vertex vert;
+    vert.x = x; vert.y = y; vert.z = z;
+    vert.u = u;
+    vert.v = v;
+    UnpackColor(mCurrentColor, vert.r, vert.g, vert.b, vert.a);
+    mVertices.push_back(vert);
 }
 
 void BatchRenderer::ApplyTransform(float& x, float& y, float& z)
@@ -1347,21 +1596,12 @@ void BatchRenderer::DrawText(f32 x, f32 y, f32 size, const char* text)
             const f32 u1 = u0 + cw;
             const f32 v1 = v0 + ch;
 
-            // Tri 1
-            SetTexcoord(u0, v0);
-            Vertex3(penX, penY, 0.f);
-            SetTexcoord(u1, v0);
-            Vertex3(penX + size, penY, 0.f);
-            SetTexcoord(u0, v1);
-            Vertex3(penX, penY + size, 0.f);
-
-            // Tri 2
-            SetTexcoord(u1, v0);
-            Vertex3(penX + size, penY, 0.f);
-            SetTexcoord(u1, v1);
-            Vertex3(penX + size, penY + size, 0.f);
-            SetTexcoord(u0, v1);
-            Vertex3(penX, penY + size, 0.f);
+            EmitTexturedTriangle(penX, penY, u0, v0,
+                                 penX + size, penY, u1, v0,
+                                 penX, penY + size, u0, v1);
+            EmitTexturedTriangle(penX + size, penY, u1, v0,
+                                 penX + size, penY + size, u1, v1,
+                                 penX, penY + size, u0, v1);
         }
         penX += size;
     }

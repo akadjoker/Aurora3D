@@ -28,6 +28,8 @@ ListBox::ListBox(Environment* env, Element* parent, int id, const IntRect& rect,
     , mClip(clip)
     , mDrawBack(drawBack)
     , mScrollBar(nullptr)
+    , mLastClickTime(0)
+    , mLastClickIndex(-1)
 {
     recalculateItemHeight();
 }
@@ -106,12 +108,24 @@ void ListBox::selectNew(int index, bool onlyHover)
     if (index < 0 || index >= static_cast<int>(mItems.size()))
         return;
 
-    int oldSelected = mSelected;
     mSelected = index;
     recalculateScrollPos();
 
-    if (!onlyHover && oldSelected != mSelected)
-        notifyChanged(false);
+    if (onlyHover)
+        return;
+
+    // A second real click on the same item within ~500ms counts as
+    // "select again" (double-click) — same window Irrlicht's CGUIListBox
+    // uses. Without this, clicking an already-selected row again did
+    // nothing at all, which is why double-click-to-enter-a-folder in
+    // FileOpenDialog wasn't working.
+    double now = nowMs();
+    bool selectedAgain = (index == mLastClickIndex) && (now - mLastClickTime) < 500.0;
+
+    mLastClickTime = now;
+    mLastClickIndex = index;
+
+    notifyChanged(selectedAgain);
 }
 
 void ListBox::notifyChanged(bool selectedAgain)
@@ -184,12 +198,13 @@ bool ListBox::onEvent(const Event& event)
             {
                 mEnvironment->setFocus(this);
                 mSelecting = true;
-                selectNew(getItemAt(event.mouseX, event.mouseY), false);
             }
             return true;
 
         case EventType::MouseReleased:
             mSelecting = false;
+            if (isPointInside(event.mouseX, event.mouseY))
+                selectNew(getItemAt(event.mouseX, event.mouseY), false);
             return true;
 
         case EventType::MouseMoved:
@@ -250,6 +265,7 @@ void ListBox::draw()
     BatchRenderer* batch = mEnvironment->getBatchRenderer();
     if (!skin || !batch)
         return;
+    applyClip(batch);
 
     // Background
     if (mDrawBack)

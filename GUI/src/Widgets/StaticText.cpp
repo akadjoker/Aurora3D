@@ -22,6 +22,7 @@ void StaticText::draw()
     BatchRenderer* batch = mEnvironment->getBatchRenderer();
     if (!skin || !batch)
         return;
+    applyClip(batch);
 
     // Optional: draw background if desired (skip for now)
 

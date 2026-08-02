@@ -405,7 +405,8 @@ namespace Aurora
                     for (size_t i = 0; i < subMeshes.size(); ++i)
                     {
                         Material *m = mr->getMaterial(i);
-                        if (m) rs.renderSubMesh(subMeshes[i], m);
+                        if (m)
+                            rs.renderSubMesh(subMeshes[i], m);
                     }
                     ++drawn;
                 }
@@ -431,7 +432,11 @@ namespace Aurora
                     for (size_t i = 0; i < subMeshes.size(); ++i)
                     {
                         Material *m = mr->getLitMaterial(i);
-                        if (m) { rs.renderSubMesh(subMeshes[i], m); ++drawn; }
+                        if (m)
+                        {
+                            rs.renderSubMesh(subMeshes[i], m);
+                            ++drawn;
+                        }
                     }
                 }
             }
@@ -440,13 +445,19 @@ namespace Aurora
                 renderShadowedLitRecursive(child, rs, frustum, drawn);
         }
 
-        int Scene::renderShadowed(RenderSystem &rs, const Mat4 &proj, const Mat4 &view,
-                                   Material *shadowMat, bool zfail)
+        int Scene::renderShadowed(RenderSystem &rs,
+                                  const Mat4 &proj,
+                                  const Mat4 &view,
+                                  Material *shadowMat,
+                                  bool zfail)
         {
             applyPendingRemoves();
 
             rs.setProjection(proj);
             rs.setView(view);
+
+            // Clear color + depth + stencil for the frame.
+            rs.setClearStencil(0);
             rs.clear(true, true, true);
 
             Frustum frustum;
@@ -460,92 +471,186 @@ namespace Aurora
             mShadowStats.lights = (int)lights.size();
             mShadowVolumeDrawCount = 0;
 
-            // Pass 1: ambient - every caster's base material, once, writes depth.
+            // -------------------------------------------------------------------------
+            // Pass 1: ambient/base scene.
+            //
+            // This lays down the final scene depth. Shadow-volume rendering later
+            // compares its fragments against precisely this depth buffer.
+            // -------------------------------------------------------------------------
             int drawn = 0;
+
+            rs.setStencilTest(false);
+            rs.setDepthWrite(true);
+
             if (mShadowPassMask & SHADOW_PASS_AMBIENT)
             {
-                rs.setStencilTest(false);
                 rs.setColorWriteEnabled(true);
-                rs.setDepthWrite(true);
+
                 for (GameObject *go : mGameObjects)
                     renderShadowedAmbientRecursive(go, rs, frustum, drawn);
+
                 mShadowStats.ambientDraws = drawn;
             }
             else
             {
-                // The lit pass depth-tests LEQUAL against depth the ambient
-                // pass normally writes. With ambient off, lay that depth
-                // down anyway (colour masked) so isolating the lit pass
-                // shows lighting, not a depth-test-failure mess.
-                rs.setStencilTest(false);
+                // Keep a valid depth buffer even when visually isolating the light pass.
                 rs.setColorWriteEnabled(false);
-                rs.setDepthWrite(true);
+
                 for (GameObject *go : mGameObjects)
                     renderShadowedAmbientRecursive(go, rs, frustum, drawn);
+
                 rs.setColorWriteEnabled(true);
             }
 
-            // Pass 2+3 per light: shadow volumes -> stencil, then additive
-            // lit masked by stencil==0 (outside every shadow volume this
-            // light casts). Each light gets its own stencil mask - never
-            // combined into one pass, so N lights never cross-shadow.
+            // -------------------------------------------------------------------------
+            // Pass 2 + 3: one stencil mask and one additive light pass per light.
+            // -------------------------------------------------------------------------
             for (Light *light : lights)
             {
+                if (!light)
+                    continue;
+
                 rs.clearLights();
                 rs.addLight(light);
 
-                bool stencilOn = (mShadowPassMask & SHADOW_PASS_STENCIL) != 0;
+                const bool stencilOn =
+                    (mShadowPassMask & SHADOW_PASS_STENCIL) != 0;
+
                 if (stencilOn)
                 {
+                    // A stencil mask belongs to exactly one light.
                     rs.setClearStencil(0);
                     rs.clear(false, false, true);
 
+                    // Shadow volumes must not modify scene color or its depth.
                     rs.setColorWriteEnabled(false);
                     rs.setDepthWrite(false);
                     rs.setStencilTest(true);
+
+                    // Always let volume fragments reach the depth-test stage.
                     rs.setStencilFunc(CMPF_ALWAYS_PASS, 0, 0xFF);
+
                     if (zfail)
                     {
-                        rs.setStencilOp(SF_FRONT, SOP_KEEP, SOP_DECREMENT_WRAP, SOP_KEEP);
-                        rs.setStencilOp(SF_BACK, SOP_KEEP, SOP_INCREMENT_WRAP, SOP_KEEP);
+                        // Carmack's Reverse / z-fail.
+                        //
+                        // Volume front face, depth FAIL -> decrement.
+                        // Volume back  face, depth FAIL -> increment.
+                        //
+                        // Requires:
+                        // - closed mesh
+                        // - light cap
+                        // - dark cap
+                        // - front AND back volume faces to be rasterized
+                        rs.setStencilOp(
+                            SF_FRONT,
+                            SOP_KEEP,
+                            SOP_DECREMENT_WRAP,
+                            SOP_KEEP);
+
+                        rs.setStencilOp(
+                            SF_BACK,
+                            SOP_KEEP,
+                            SOP_INCREMENT_WRAP,
+                            SOP_KEEP);
                     }
                     else
                     {
-                        rs.setStencilOp(SF_FRONT, SOP_KEEP, SOP_KEEP, SOP_INCREMENT_WRAP);
-                        rs.setStencilOp(SF_BACK, SOP_KEEP, SOP_KEEP, SOP_DECREMENT_WRAP);
+                        // Classic z-pass.
+                        //
+                        // Volume front face, depth PASS -> increment.
+                        // Volume back  face, depth PASS -> decrement.
+                        //
+                        // Only side walls are needed. It fails if the camera or
+                        // near plane intersects the shadow volume.
+                        rs.setStencilOp(
+                            SF_FRONT,
+                            SOP_KEEP,
+                            SOP_KEEP,
+                            SOP_INCREMENT_WRAP);
+
+                        rs.setStencilOp(
+                            SF_BACK,
+                            SOP_KEEP,
+                            SOP_KEEP,
+                            SOP_DECREMENT_WRAP);
                     }
-                    renderShadowVolumes(rs, light->getPosition(), shadowMat, zfail);
+
+                    // CRITICAL:
+                    //
+                    // renderShadowVolumes()/shadowMat must render both face types.
+                    // Do NOT enable back-face culling for this pass.
+                    //
+                    // If your RenderSystem has something like:
+                    //   rs.setCullMode(CULL_NONE);
+                    // enable it immediately before this call, then restore CULL_BACK
+                    // afterwards.
+                    renderShadowVolumes(
+                        rs,
+                        light->getPosition(),
+                        shadowMat,
+                        zfail);
+
+                    // Stop modifying stencil. Keep stencil enabled because the lit
+                    // pass immediately uses it as its shadow mask.
+                    rs.setStencilOp(
+                        SF_FRONT_AND_BACK,
+                        SOP_KEEP,
+                        SOP_KEEP,
+                        SOP_KEEP);
+
+                    // Light only pixels not inside this light's shadow volume.
+                    rs.setStencilFunc(CMPF_EQUAL, 0, 0xFF);
 
                     rs.setColorWriteEnabled(true);
-                    rs.setStencilOp(SF_FRONT_AND_BACK, SOP_KEEP, SOP_KEEP, SOP_KEEP);
-                    rs.setStencilFunc(CMPF_EQUAL, 0, 0xFF);
+                    rs.setDepthWrite(false);
                 }
                 else
                 {
-                    // No stencil mask: the lit pass lights everything, so
-                    // what you see is "shadows disabled", not "no shadows
-                    // computed" - lets you tell a broken volume from a
-                    // broken lit material.
+                    // Debug mode: light the entire scene with no stencil rejection.
                     rs.setStencilTest(false);
+                    rs.setColorWriteEnabled(true);
                     rs.setDepthWrite(false);
                 }
 
+                // ---------------------------------------------------------------------
+                // Per-light additive / lit pass.
+                // Its material must use depth compare LEQUAL or EQUAL because Pass 1
+                // has already stored the nearest surface depth.
+                // ---------------------------------------------------------------------
                 if (mShadowPassMask & SHADOW_PASS_LIT)
                 {
                     int litDrawn = 0;
+
                     for (GameObject *go : mGameObjects)
-                        renderShadowedLitRecursive(go, rs, frustum, litDrawn);
+                        renderShadowedLitRecursive(
+                            go,
+                            rs,
+                            frustum,
+                            litDrawn);
+
                     mShadowStats.litDraws += litDrawn;
                 }
+
+                // Do not leak stencil configuration into the following light.
+                rs.setStencilTest(false);
+                rs.setStencilOp(
+                    SF_FRONT_AND_BACK,
+                    SOP_KEEP,
+                    SOP_KEEP,
+                    SOP_KEEP);
             }
 
             mShadowStats.volumeDraws = mShadowVolumeDrawCount;
 
+            // Restore expected state for all render paths after renderShadowed().
+            rs.clearLights();
             rs.setStencilTest(false);
+            rs.setColorWriteEnabled(true);
             rs.setDepthWrite(true);
+
             return drawn;
         }
-
         void Scene::renderDebug(float aspect)
         {
             if (!mDebugBatch || !mActiveCamera)

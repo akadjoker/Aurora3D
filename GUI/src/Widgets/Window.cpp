@@ -10,7 +10,7 @@ namespace Aurora
     {
 
         Window::Window(Environment *env, Element *parent, int id, const IntRect &rect)
-            : Element(env, parent, id, rect), mCloseButton(nullptr), mDragging(false), mDragStartX(0), mDragStartY(0), mModal(false), mDrawBackground(true), mHovered(false)
+            : Element(env, parent, id, rect), mCloseButton(nullptr), mMinimizeButton(nullptr), mDragging(false), mDragStartX(0), mDragStartY(0), mModal(false), mDrawBackground(true), mHovered(false), mMinimized(false), mRestoreHeight(rect.height), mResizable(true), mResizing(false), mResizeStartW(0), mResizeStartH(0), mResizeStartMouseX(0), mResizeStartMouseY(0)
         {
             // Close button in the top-right corner of the title bar.
             const int titleBarHeight = getTitleBarHeight();
@@ -20,7 +20,25 @@ namespace Aurora
             if (mCloseButton)
                 mCloseButton->setSubElement(true);
 
+            // Minimize button just to the left of the close button.
+            IntRect minimizeRect(rect.width - (btnSize + 4) * 2, 2, btnSize, btnSize);
+            mMinimizeButton = mEnvironment->addButton(minimizeRect, this, MinimizeButtonId, "_");
+            if (mMinimizeButton)
+                mMinimizeButton->setSubElement(true);
+
             updateAbsolutePosition();
+        }
+
+        void Window::repositionTitleBarButtons()
+        {
+            const int titleBarHeight = getTitleBarHeight();
+            const int btnSize = titleBarHeight - 4;
+            const int w = mRelativeRect.width;
+
+            if (mCloseButton)
+                mCloseButton->setRelativeRect(IntRect(w - btnSize - 4, 2, btnSize, btnSize));
+            if (mMinimizeButton)
+                mMinimizeButton->setRelativeRect(IntRect(w - (btnSize + 4) * 2, 2, btnSize, btnSize));
         }
 
         Window::~Window()
@@ -89,6 +107,53 @@ namespace Aurora
             mDragging = false;
         }
 
+        bool Window::isInsideResizeGrip(int x, int y) const
+        {
+            if (!mResizable || mMinimized)
+                return false;
+            int gx = rectRight(mAbsoluteRect) - ResizeGripSize;
+            int gy = rectBottom(mAbsoluteRect) - ResizeGripSize;
+            return x >= gx && x < rectRight(mAbsoluteRect) && y >= gy && y < rectBottom(mAbsoluteRect);
+        }
+
+        void Window::startResize(int x, int y)
+        {
+            if (!mResizing)
+            {
+                mResizing = true;
+                mResizeStartMouseX = x;
+                mResizeStartMouseY = y;
+                mResizeStartW = mRelativeRect.width;
+                mResizeStartH = mRelativeRect.height;
+            }
+        }
+
+        void Window::updateResize(int x, int y)
+        {
+            if (!mResizing)
+                return;
+
+            int dx = x - mResizeStartMouseX;
+            int dy = y - mResizeStartMouseY;
+
+            const int minW = 120;
+            const int minH = getTitleBarHeight() + 60;
+
+            IntRect r = mRelativeRect;
+            r.width = Max(minW, mResizeStartW + dx);
+            r.height = Max(minH, mResizeStartH + dy);
+            setRelativeRect(r);
+            mRestoreHeight = r.height;
+
+            repositionTitleBarButtons();
+            onResized();
+        }
+
+        void Window::stopResize()
+        {
+            mResizing = false;
+        }
+
         void Window::close()
         {
             Event evt;
@@ -101,6 +166,25 @@ namespace Aurora
                 mParent->onEvent(evt);
 
             setVisible(false);
+        }
+
+        void Window::setMinimized(bool minimized)
+        {
+            if (mMinimized == minimized)
+                return;
+            mMinimized = minimized;
+
+            IntRect r = mRelativeRect;
+            if (mMinimized)
+            {
+                mRestoreHeight = mRelativeRect.height;
+                r.height = getTitleBarHeight();
+            }
+            else
+            {
+                r.height = mRestoreHeight;
+            }
+            setRelativeRect(r);
         }
 
         bool Window::onEvent(const Event &event)
@@ -116,6 +200,12 @@ namespace Aurora
                 return true;
 
             case EventType::MousePressed:
+                if (isInsideResizeGrip(event.mouseX, event.mouseY) && event.mouseButton == 0)
+                {
+                    bringToFront(this);
+                    startResize(event.mouseX, event.mouseY);
+                    return true;
+                }
                 if (isInsideTitleBar(event.mouseX, event.mouseY) &&
                     event.mouseButton == 0)
                 {
@@ -126,18 +216,29 @@ namespace Aurora
                 return true;
 
             case EventType::MouseMoved:
-                updateDrag(event.mouseX, event.mouseY);
+                if (mResizing)
+                    updateResize(event.mouseX, event.mouseY);
+                else
+                    updateDrag(event.mouseX, event.mouseY);
                 return true;
 
             case EventType::MouseReleased:
                 if (event.mouseButton == 0)
+                {
                     stopDrag();
+                    stopResize();
+                }
                 return true;
 
             case EventType::ButtonClicked:
                 if (event.caller == mCloseButton)
                 {
                     close();
+                    return true;
+                }
+                if (event.caller == mMinimizeButton)
+                {
+                    setMinimized(!mMinimized);
                     return true;
                 }
                 break;
@@ -158,6 +259,7 @@ namespace Aurora
             BatchRenderer *batch = mEnvironment->getBatchRenderer();
             if (!skin || !batch)
                 return;
+            applyClip(batch);
 
             const int titleBarHeight = getTitleBarHeight();
 
@@ -181,15 +283,27 @@ namespace Aurora
             // Draw title text.
             if (!mText.empty())
             {
-                Color titleColor = skin->getColor(DefaultColor::ActiveCaption) == Color(0, 0, 128, 255)
-                                       ? Color(255, 255, 255, 255)
-                                       : skin->getColor(DefaultColor::ButtonText);
+                Color titleColor = skin->getColor(DefaultColor::ActiveCaptionText);
                 Font *font = skin->getFont();
                 const int fontSize = 16;
                 int textY = rectTop(titleBarRect) +
                             (titleBarHeight - font->getLineHeight(fontSize)) / 2;
                 int textX = rectLeft(titleBarRect) + 4;
                 font->drawText(batch, mText, textX, textY, fontSize, titleColor);
+            }
+
+            if (mResizable && !mMinimized)
+            {
+                Color gripColor = skin->getColor(DefaultColor::Shadow);
+                batch->SetColor(gripColor.r, gripColor.g, gripColor.b, gripColor.a);
+                int gx = rectRight(mAbsoluteRect) - 3;
+                int gy = rectBottom(mAbsoluteRect) - 3;
+                for (int i = 1; i <= 3; ++i)
+                {
+                    int off = i * 4;
+                    batch->DrawLine(static_cast<float>(gx - off), static_cast<float>(gy),
+                                    static_cast<float>(gx), static_cast<float>(gy - off));
+                }
             }
 
             // Draw children (close button, etc.)

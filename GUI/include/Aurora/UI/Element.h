@@ -7,6 +7,8 @@
 
 namespace Aurora
 {
+class BatchRenderer;
+
 namespace UI
 {
 
@@ -61,6 +63,12 @@ public:
     bool isPointInside(int x, int y) const;
 
 protected:
+    // Sets the batch's soft-clip rect to this element's mAbsoluteClippingRect
+    // (already intersected with the ancestor chain by updateAbsolutePosition).
+    // Widgets call this at the top of their own draw() override, before any
+    // Skin/Font draw call, so their own content clips to their visible area.
+    void applyClip(BatchRenderer* batch) const;
+
     Environment* mEnvironment;
     Element* mParent;
     std::vector<Element*> mChildren;

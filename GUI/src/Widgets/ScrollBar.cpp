@@ -256,6 +256,7 @@ void ScrollBar::draw()
     BatchRenderer* batch = mEnvironment->getBatchRenderer();
     if (!skin || !batch)
         return;
+    applyClip(batch);
 
     updateThumbGeometry();
 

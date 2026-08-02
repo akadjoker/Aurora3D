@@ -65,6 +65,7 @@ namespace Aurora
             BatchRenderer *batch = mEnvironment->getBatchRenderer();
             if (!skin || !batch)
                 return;
+            applyClip(batch);
 
             const int boxSize = skin->getSize(DefaultSize::CheckBoxWidth);
             const int boxX = rectLeft(mAbsoluteRect);

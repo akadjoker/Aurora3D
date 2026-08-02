@@ -14,9 +14,14 @@
 #include "Aurora/UI/Widgets/ScrollBar.h"
 #include "Aurora/UI/Widgets/ListBox.h"
 #include "Aurora/UI/Widgets/ComboBox.h"
+#include "Aurora/UI/Widgets/TabControl.h"
+#include "Aurora/UI/Widgets/EditBox.h"
+#include "Aurora/UI/Widgets/FileOpenDialog.h"
+#include "Aurora/UI/Widgets/Toolbar.h"
 #include "Aurora/Platform/Input.h"
 #include "Aurora/UI/EventReceiver.h"
 #include "SDLPlatformWindow.h"
+#include "SDLClipboardProvider.h"
 
 #include <chrono>
 #include <cstdio>
@@ -30,10 +35,57 @@ public:
     Aurora::UI::StaticText* checkLabel;
     Aurora::UI::StaticText* scrollLabel;
     Aurora::UI::CheckBox* checkBox;
+    Aurora::UI::Environment* env = nullptr;
+    Aurora::UI::Button* openFileButton = nullptr;
+    Aurora::UI::Button* selectFolderButton = nullptr;
+    Aurora::UI::Button* openImageButton = nullptr;
+    Aurora::UI::StaticText* fileResultLabel = nullptr;
     int clickCount = 0;
 
     virtual bool onEvent(const Aurora::UI::Event& event) override
     {
+        if (event.type == Aurora::UI::EventType::ButtonClicked && event.caller == openFileButton)
+        {
+            if (env)
+                env->addFileOpenDialog("Abrir ficheiro", nullptr, -1, ".");
+            return true;
+        }
+
+        if (event.type == Aurora::UI::EventType::ButtonClicked && event.caller == selectFolderButton)
+        {
+            if (env)
+                env->addSelectFolderDialog("Escolher pasta", nullptr, -1, ".");
+            return true;
+        }
+
+        if (event.type == Aurora::UI::EventType::ButtonClicked && event.caller == openImageButton)
+        {
+            if (env)
+                env->addImageOpenDialog("Abrir imagem", nullptr, -1, ".");
+            return true;
+        }
+
+        if (event.type == Aurora::UI::EventType::FileSelected ||
+            event.type == Aurora::UI::EventType::DirectorySelected)
+        {
+            auto* dlg = dynamic_cast<Aurora::UI::FileOpenDialog*>(event.caller);
+            if (dlg && fileResultLabel)
+            {
+                const std::string& picked = event.type == Aurora::UI::EventType::FileSelected
+                                                 ? dlg->getFileName()
+                                                 : dlg->getDirectoryName();
+                fileResultLabel->setText("Picked: " + picked);
+                printf("FileOpenDialog: %s\n", picked.c_str());
+            }
+            return true;
+        }
+
+        if (event.type == Aurora::UI::EventType::FileDialogCancelled)
+        {
+            printf("FileOpenDialog: cancelled\n");
+            return true;
+        }
+
         if (event.type == Aurora::UI::EventType::ButtonClicked)
         {
             ++clickCount;
@@ -107,6 +159,28 @@ public:
             return true;
         }
 
+        if (event.type == Aurora::UI::EventType::TabChanged)
+        {
+            Aurora::UI::TabControl* tc = dynamic_cast<Aurora::UI::TabControl*>(event.caller);
+            if (tc)
+                printf("Tab changed: active=%d\n", tc->getActiveTab());
+            return true;
+        }
+
+        if (event.type == Aurora::UI::EventType::TabClosed)
+        {
+            printf("Tab closed: '%s' (id=%d)\n",
+                   event.caller ? event.caller->getText().c_str() : "?",
+                   event.caller ? event.caller->getId() : -1);
+            return true;
+        }
+
+        if (event.type == Aurora::UI::EventType::EditBoxEnter)
+        {
+            printf("EditBox enter: '%s'\n", event.caller ? event.caller->getText().c_str() : "");
+            return true;
+        }
+
         return false;
     }
 };
@@ -139,6 +213,22 @@ int main(int, char**)
     {
         Aurora::Log::error("GUIEnvironment::init failed");
         return 1;
+    }
+
+    Aurora::Platform::SDLClipboardProvider clipboard;
+    gui.setClipboardProvider(&clipboard);
+
+    // Toolbar demo: docks to the top, full width.
+    Aurora::UI::Toolbar* toolbar = gui.addToolbar();
+    if (toolbar)
+    {
+        toolbar->addButton(50, "New");
+        toolbar->addButton(51, "Open");
+        toolbar->addButton(52, "Save");
+        toolbar->addSeparator();
+        toolbar->addButton(53, "Cut");
+        toolbar->addButton(54, "Copy");
+        toolbar->addButton(55, "Paste");
     }
 
     // Button in the center
@@ -215,11 +305,46 @@ int main(int, char**)
         comboBox->addItem("Item G");
     }
 
+    // TabControl demo: two fixed panels + one closable "document" tab.
+    Aurora::UI::TabControl* tabControl = gui.addTabControl(
+        IntRect(750, 350, 480, 300), nullptr, 13);
+    if (tabControl)
+    {
+        Aurora::UI::Tab* sceneTab = tabControl->addTab("Scene", 100);
+        gui.addStaticText("Hierarquia da cena aqui.", IntRect(10, 10, 300, 24), sceneTab, 101);
+
+        Aurora::UI::Tab* inspectorTab = tabControl->addTab("Inspector", 200);
+        gui.addStaticText("Propriedades do objeto aqui.", IntRect(10, 10, 300, 24), inspectorTab, 201);
+
+        Aurora::UI::Tab* docTab = tabControl->addTab("main.cpp", 300, true);
+        gui.addStaticText("Conteudo do documento aqui.", IntRect(10, 10, 300, 24), docTab, 301);
+    }
+
+    // EditBox demo
+    gui.addEditBox(IntRect(50, 640, 300, 28), nullptr, 14, "Edita-me...");
+
+    // FileOpenDialog demo
+    Aurora::UI::Button* openFileButton = gui.addButton(
+        IntRect(400, 640, 160, 28), nullptr, 15, "Abrir ficheiro...");
+    Aurora::UI::StaticText* fileResultLabel = gui.addStaticText(
+        "Picked: (none)", IntRect(580, 640, 400, 28), nullptr, 16);
+
+    // Select-folder / image-open dialog demo (same FileOpenDialog, adapted).
+    Aurora::UI::Button* selectFolderButton = gui.addButton(
+        IntRect(400, 676, 160, 28), nullptr, 17, "Escolher pasta...");
+    Aurora::UI::Button* openImageButton = gui.addButton(
+        IntRect(580, 676, 160, 28), nullptr, 18, "Abrir imagem...");
+
     DemoReceiver receiver;
     receiver.label = label;
     receiver.checkLabel = checkLabel;
     receiver.scrollLabel = scrollLabel;
     receiver.checkBox = checkBox;
+    receiver.env = &gui;
+    receiver.openFileButton = openFileButton;
+    receiver.selectFolderButton = selectFolderButton;
+    receiver.openImageButton = openImageButton;
+    receiver.fileResultLabel = fileResultLabel;
     gui.setEventReceiver(&receiver);
 
     Clock::time_point last = Clock::now();
@@ -252,6 +377,55 @@ int main(int, char**)
                               static_cast<int>(wheel));
         }
 
+        // Text input (EditBox) — GetCharPressed() pops one queued UTF-8 byte
+        // at a time, in original order, so multi-byte characters reassemble
+        // correctly on the receiving EditBox.
+        int ch;
+        while ((ch = Input::GetCharPressed()) != 0)
+            gui.onCharacter(ch);
+
+        // Navigation/editing keys used by EditBox and ListBox. Holding a key
+        // must keep firing onKeyPressed (standard text-field repeat), not
+        // just once on the initial press-down transition.
+        static const KeyCode kGuiKeys[] = {
+            KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END,
+            KEY_BACKSPACE, KEY_DELETE, KEY_ENTER, KEY_ESCAPE, KEY_SPACE,
+            KEY_A, KEY_C, KEY_V, KEY_X
+        };
+        const int kGuiKeyCount = sizeof(kGuiKeys) / sizeof(kGuiKeys[0]);
+        static float sKeyHeldTime[kGuiKeyCount] = {};
+        const float kRepeatDelay = 0.4f;
+        const float kRepeatRate = 0.04f;
+
+        bool ctrlHeld = Input::IsKeyDown(KEY_LEFT_CONTROL) || Input::IsKeyDown(KEY_RIGHT_CONTROL);
+
+        for (int i = 0; i < kGuiKeyCount; ++i)
+        {
+            KeyCode key = kGuiKeys[i];
+            if (Input::IsKeyPressed(key))
+            {
+                gui.onKeyPressed(static_cast<int>(key), ctrlHeld);
+                sKeyHeldTime[i] = 0.0f;
+            }
+            else if (Input::IsKeyDown(key))
+            {
+                sKeyHeldTime[i] += dt;
+                if (sKeyHeldTime[i] >= kRepeatDelay)
+                {
+                    float over = sKeyHeldTime[i] - kRepeatDelay;
+                    if (over >= kRepeatRate)
+                    {
+                        gui.onKeyPressed(static_cast<int>(key), ctrlHeld);
+                        sKeyHeldTime[i] = kRepeatDelay + (over - kRepeatRate);
+                    }
+                }
+            }
+            else
+            {
+                sKeyHeldTime[i] = 0.0f;
+            }
+        }
+
         gui.update(dt);
 
         cache.setDepthMask(true);
@@ -272,7 +446,7 @@ int main(int, char**)
         gui.drawAll();
 
         // Debug: show the font atlas texture
-        gui.getSkin()->getFont()->debugDrawAtlas(&batch, 10, 10, W - 20, W);
+        //gui.getSkin()->getFont()->debugDrawAtlas(&batch, 10, 10, W - 20, W);
 
         batch.EndFrame();
         batch.DrawRenderBatch();

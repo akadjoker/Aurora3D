@@ -161,7 +161,7 @@ int main(int, char**)
     camGo->lookAt(orbitTarget);
     CameraComponent* cam = camGo->addComponent<CameraComponent>();
  
-    cam->setNearClip(2.0f);
+    cam->setNearClip(0.1f);
     cam->setFarClip(20000.0f);
     camGo->addComponent<FreeFlyComponent>()->setMoveSpeed(250.0f);
     scene.setActiveCamera(cam);

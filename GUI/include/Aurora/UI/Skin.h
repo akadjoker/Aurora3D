@@ -21,6 +21,7 @@ enum class DefaultColor
     Light,
     ActiveBorder,
     ActiveCaption,
+    ActiveCaptionText,
     AppWorkspace,
     ButtonText,
     GrayText,

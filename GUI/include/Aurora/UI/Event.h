@@ -26,7 +26,13 @@ enum class EventType
     ScrollBarChanged,
     ListBoxChanged,
     ListBoxSelectedAgain,
-    ComboBoxChanged
+    ComboBoxChanged,
+    TabChanged,
+    TabClosed,
+    EditBoxEnter,
+    FileSelected,
+    DirectorySelected,
+    FileDialogCancelled
 };
 
 struct Event
@@ -39,6 +45,7 @@ struct Event
     int keyCode;
     int character;
     int mouseWheel;
+    bool ctrl;
 
     Event()
         : type(EventType::MouseMoved)
@@ -49,6 +56,7 @@ struct Event
         , keyCode(0)
         , character(0)
         , mouseWheel(0)
+        , ctrl(false)
     {}
 };
 

@@ -14,6 +14,8 @@ Button::Button(Environment* env, Element* parent, int id, const IntRect& rect)
     , mPushButton(false)
     , mDrawBorder(true)
     , mHovered(false)
+    , mIconDraw(nullptr)
+    , mIconDrawUserData(nullptr)
 {
 }
 
@@ -48,8 +50,7 @@ bool Button::onEvent(const Event& event)
             bool wasPressed = mPressed;
             if (!mPushButton)
                 mPressed = false;
-
-            // Only fire click if released inside button. Propagate to parent like Irrlicht.
+ 
             if (wasPressed && isPointInside(event.mouseX, event.mouseY))
             {
                 Event clickEvent;
@@ -80,11 +81,21 @@ void Button::draw()
     BatchRenderer* batch = mEnvironment->getBatchRenderer();
     if (!skin || !batch)
         return;
+    applyClip(batch);
 
     // Draw background using Irrlicht theme colors.
     if (mPressed)
     {
-        skin->drawButtonPanePressed(mAbsoluteRect, &mAbsoluteClippingRect);
+        if (mPushButton)
+        {
+            // Toggle-active look: flat highlight box, not the momentary
+            // "held down" 3D bevel — reads as "selected", not "stuck".
+            skin->draw2DRectangle(skin->getColor(DefaultColor::Highlight), mAbsoluteRect, &mAbsoluteClippingRect);
+        }
+        else
+        {
+            skin->drawButtonPanePressed(mAbsoluteRect, &mAbsoluteClippingRect);
+        }
     }
     else
     {
@@ -99,8 +110,12 @@ void Button::draw()
         }
     }
 
+    if (mIconDraw)
+    {
+        mIconDraw(batch, mAbsoluteRect, mPressed, mHovered, mIconDrawUserData);
+    }
     // Draw text centered
-    if (!mText.empty())
+    else if (!mText.empty())
     {
         Color textColor = mEnabled ? skin->getColor(DefaultColor::ButtonText)
                                    : skin->getColor(DefaultColor::GrayText);

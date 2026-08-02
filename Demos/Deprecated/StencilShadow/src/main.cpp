@@ -364,7 +364,7 @@ int main(int, char**)
 
         // Upload GPU-extrusion Vec4 shadow volume (side walls + light cap + dark cap)
         auto renderVol = [&](ShadowEdgeList& el, Material* mat) {
-            int count = el.buildVolumeGPU(lightPos, shadowVerts4, useZFail);
+            int count = el.buildVolumeGPU(lightPos, shadowVerts4, useZFail, 0.0025f);
             if (count <= 0 || count > kMaxShadowVerts) return;
             svVB->lock();
             memcpy(svVB->getDataPtr(), shadowVerts4.data(), count * sizeof(Vec4));

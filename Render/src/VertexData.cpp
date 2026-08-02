@@ -18,6 +18,14 @@ HardwareVertexBuffer* VertexBufferBinding::getBuffer(unsigned short index) const
     return (it != mBindings.end()) ? it->second : nullptr;
 }
 
+void VertexData::release()
+{
+        vertexBufferBinding->release();
+        if (mVAO) { glDeleteVertexArrays(1, &mVAO); mVAO = 0; }
+
+
+}
+
 GLuint VertexData::getVAO() const
 {
     if (mVAO || mVaoFailed) return mVAO;

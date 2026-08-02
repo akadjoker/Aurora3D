@@ -67,5 +67,12 @@ inline void setRectFromPoints(IntRect& r, int x1, int y1, int x2, int y2)
     r.height = y2 - y1;
 }
 
+// Monotonic wall-clock time in milliseconds, for double-click timing and
+// blink cursors. Declared here, implemented in Types.cpp — keeps the
+// platform header (windows.h/time.h) out of this widely-included file.
+// Deliberately not clock(): that's CPU time, which barely advances while
+// the render loop is blocked on vsync, so it doesn't track real elapsed time.
+double nowMs();
+
 } // namespace UI
 } // namespace Aurora

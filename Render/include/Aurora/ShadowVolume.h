@@ -1,56 +1,77 @@
-
 #pragma once
+
 #include "Aurora/Math.h"
 #include <vector>
 
-namespace Aurora { class SubMesh; }
-
 namespace Aurora
 {
+    class SubMesh;
 
-class ShadowEdgeList
-{
-public:
-    // Build edge list from SubMesh.  SubMesh must have VES_POSITION at offset 0
-    // (float3) and a 16-bit index buffer.  Returns false on failure.
-    bool build(SubMesh* sm);
-
-    // z-pass helper (no caps needed, simple but breaks when camera inside volume).
-    int buildVolume(const Vec3& lightModelSpace, float extrudeDistance,
-                    std::vector<Vec3>& outVerts);
-
-    // GPU-extruded volume. Output is Vec4: xyz=pos in model space,
-    // w=1.0 keep / w=0.0 extrude. Use with sv.vert, which turns w=0 into a
-    // homogeneous direction so the GPU extrudes it to infinity.
-    //
-    // zfail=true  -> closed volume (side walls + light cap + dark cap), the
-    //                only variant that stays correct when the camera is
-    //                inside the volume, but its light cap is coplanar with
-    //                the caster's own surface.
-    // zfail=false -> side walls only (z-pass). No caps means nothing is
-    //                coplanar with the caster, so the caster can't be
-    //                mis-flagged as shadowing itself - but the count is wrong
-    //                if the near plane cuts into the volume.
-    // Irrlicht keeps both for the same reason (CShadowVolumeSceneNode's
-    // UseZFailMethod); pick per-frame based on whether the camera is inside.
-    int buildVolumeGPU(const Vec3& lightModelSpace,
-                       std::vector<Vec4>& outVerts,
-                       bool zfail = true);
-
-private:
-    struct Edge
+    class ShadowEdgeList
     {
-        int   v0, v1;     // vertex indices; edge traverses v0→v1 in tri0 (CCW)
-        Vec3  n0;         // face normal of tri0
-        Vec3  n1;         // face normal of tri1 (zero if degenerate)
-        bool  degenerate; // true = open boundary, always silhouette
+    public:
+        // Build edge list from SubMesh.
+        //
+        // Requirements:
+        // - VES_POSITION must be float3 at byte offset 0 in vertex buffer slot 0.
+        // - Index buffer must be 16-bit.
+        //
+        // build() accepts open meshes for z-pass, but z-fail requires a closed
+        // two-manifold mesh. buildVolumeGPU(..., true) returns 0 otherwise.
+        bool build(SubMesh* sm);
+
+        // CPU-extruded z-pass side walls only.
+        // No caps: camera/near plane must not intersect the shadow volume.
+        int buildVolume(const Vec3& lightModelSpace,
+                        float extrudeDistance,
+                        std::vector<Vec3>& outVerts);
+
+        // GPU-extruded shadow volume.
+        //
+        // Output:
+        // xyz = model-space vertex position
+        // w   = 1.0 -> ordinary position
+        // w   = 0.0 -> extruded direction, shader must use:
+        //                vec4(position - lightModelSpace, 0.0)
+        //
+        // zfail = false: silhouette walls only, for z-pass.
+        // zfail = true : walls + near cap + far cap, for z-fail.
+        //
+        // Returns zero when zfail is requested for an open/non-manifold mesh.
+        int buildVolumeGPU(const Vec3& lightModelSpace,
+                           std::vector<Vec4>& outVerts,
+                           bool zfail = true);
+
+        bool isClosed() const { return mClosed; }
+        size_t getVertexCount() const { return mPositions.size(); }
+        size_t getEdgeCount() const { return mEdges.size(); }
+        size_t getTriangleCount() const { return mTris.size(); }
+
+    private:
+        struct Edge
+        {
+            int v0;
+            int v1;
+
+            // Indices into mTris / mTriNormals.
+            int tri0;
+            int tri1; // -1 = boundary edge
+
+            bool boundary;
+        };
+
+        struct Tri
+        {
+            int i0;
+            int i1;
+            int i2;
+        };
+
+        std::vector<Vec3> mPositions;
+        std::vector<Edge> mEdges;
+        std::vector<Tri>  mTris;
+        std::vector<Vec3> mTriNormals;
+
+        bool mClosed = false;
     };
-    struct Tri { int i0, i1, i2; };  // triangle vertex indices
-
-    std::vector<Vec3> mPositions; // model-space vertex positions
-    std::vector<Edge> mEdges;
-    std::vector<Tri>  mTris;      // all triangles (for cap generation)
-    std::vector<Vec3> mTriNormals;
-};
-
-} // namespace Aurora
+}

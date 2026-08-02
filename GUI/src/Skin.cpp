@@ -62,6 +62,7 @@ Skin::Skin(SkinType type, BatchRenderer* batch)
     mColors[static_cast<int>(DefaultColor::Light)]          = Color(224, 224, 224, 255);
     mColors[static_cast<int>(DefaultColor::ActiveBorder)] = Color(0, 0, 128, 255);
     mColors[static_cast<int>(DefaultColor::ActiveCaption)]  = Color(0, 0, 128, 255);
+    mColors[static_cast<int>(DefaultColor::ActiveCaptionText)] = Color(255, 255, 255, 255);
     mColors[static_cast<int>(DefaultColor::AppWorkspace)] = Color(128, 128, 128, 255);
     mColors[static_cast<int>(DefaultColor::ButtonText)]   = Color(0, 0, 0, 255);
     mColors[static_cast<int>(DefaultColor::GrayText)]     = Color(128, 128, 128, 255);
@@ -270,7 +271,7 @@ void Skin::drawSunkenPane(const Color& bgColor, bool flat, bool fillBackground,
     }
     else
     {
-        // Deep sunken pane — simplified flat version for phase 1
+        // Deep sunken pane
         // Top
         rect.height = 1;
         drawColoredRect(getColor(DefaultColor::Shadow), rect, clip);

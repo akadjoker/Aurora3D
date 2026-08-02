@@ -103,6 +103,7 @@ add_library(AuroraPlatform STATIC
     ${PLATFORM_DIR}/src/SDL/SDLPlatformWindow.cpp
     ${PLATFORM_DIR}/src/SDL/Input.cpp
     ${PLATFORM_DIR}/src/SDL/SDLFileSystem.cpp
+    ${PLATFORM_DIR}/src/SDL/SDLClipboardProvider.cpp
     ${PLATFORM_DIR}/src/SDL/Timer.cpp
     ${PLATFORM_DIR}/src/WindowRenderTarget.cpp
 )
@@ -110,6 +111,9 @@ add_library(AuroraPlatform STATIC
 target_include_directories(AuroraPlatform PUBLIC
     ${PLATFORM_INCLUDE_DIR}
 )
+# SDLClipboardProvider implements Aurora::UI::ClipboardProvider (header-only
+# interface) — no link dependency on AuroraUI needed, just the include path.
+target_include_directories(AuroraPlatform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/GUI/include)
 
 target_link_libraries(AuroraPlatform
     Aurora
@@ -124,6 +128,7 @@ set(UI_INCLUDE_DIR ${UI_DIR}/include)
 
 set(UI_SOURCES
     ${UI_DIR}/src/Element.cpp
+    ${UI_DIR}/src/Types.cpp
     ${UI_DIR}/src/Environment.cpp
     ${UI_DIR}/src/Skin.cpp
     ${UI_DIR}/src/Font.cpp
@@ -135,6 +140,12 @@ set(UI_SOURCES
     ${UI_DIR}/src/Widgets/ScrollBar.cpp
     ${UI_DIR}/src/Widgets/ListBox.cpp
     ${UI_DIR}/src/Widgets/ComboBox.cpp
+    ${UI_DIR}/src/Widgets/TabControl.cpp
+    ${UI_DIR}/src/Widgets/EditBox.cpp
+    ${UI_DIR}/src/Widgets/FileOpenDialog.cpp
+    ${UI_DIR}/src/Widgets/FileListView.cpp
+    ${UI_DIR}/src/Widgets/Image.cpp
+    ${UI_DIR}/src/Widgets/Toolbar.cpp
 )
 
 add_library(AuroraUI STATIC ${UI_SOURCES})

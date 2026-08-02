@@ -85,6 +85,13 @@ public:
     void SetCullFace(bool enabled) { mCullFaceEnabled = enabled; }
     void SetDefault3DState();
 
+
+    void SetClipRect(float x, float y, float width, float height);
+    void SetClipRect(const FloatRect& rect);
+    void ClearClipRect();
+    bool IsClipEnabled() const { return mClipEnabled; }
+    const FloatRect& GetClipRect() const { return mClipRect; }
+
     // Immediate mode
     void Begin(int mode);
     void End();
@@ -188,7 +195,29 @@ private:
     void SetupTexture();
     void SetupFontTexture();
     void SubmitVertex(float x, float y, float z);
+    void SubmitVertex(float x, float y, float z, float u, float v);
     void ApplyTransform(float& x, float& y, float& z);
+
+    // Soft-clip helpers
+    struct ClipVertex { float x, y, u, v; };
+    int  ClipPolygonToRect(const ClipVertex* in, int inCount, ClipVertex* out) const;
+    bool ClipSegmentToRect(float& x0, float& y0, float& x1, float& y1) const;
+    void SubmitClippedQuad(float x0, float y0, float x1, float y1,
+                           float x2, float y2, float x3, float y3);
+    void SubmitClippedLine(float x0, float y0, float x1, float y1);
+    // Transform + (if clip is enabled) clip a single segment/triangle before
+    // submitting it. Used by all the line-loop / triangle-fan primitives
+    // (circle, ellipse, arc, ring, polygon, ...) so they clip the same way
+    // DrawRect/DrawLine do, without duplicating the clip-vs-no-clip branch
+    // in every one of them. Must be called between Begin()/End().
+    void EmitLine(float x0, float y0, float x1, float y1);
+    void EmitTriangle(float x0, float y0, float x1, float y1, float x2, float y2);
+    // Same as EmitTriangle but carries a real per-vertex UV through the clip,
+    // instead of assuming solid-color/white-texture (u=v=0). Shared by
+    // DrawTexture and DrawText (font glyph quads) so both clip correctly.
+    void EmitTexturedTriangle(float x0, float y0, float u0, float v0,
+                              float x1, float y1, float u1, float v1,
+                              float x2, float y2, float u2, float v2);
 
     static const int MODE_LINES = 0x0001;
     static const int MODE_TRIANGLES = 0x0004;
@@ -221,6 +250,10 @@ private:
     bool mDepthWriteEnabled;
     bool mBlendEnabled;
     bool mCullFaceEnabled;
+
+    // Soft clip rect (screen/world space, post-transform)
+    bool mClipEnabled;
+    FloatRect mClipRect;
 
     // GL resources
     GLuint mVAO;

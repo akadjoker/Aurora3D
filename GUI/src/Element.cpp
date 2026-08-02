@@ -143,6 +143,16 @@ void Element::sendToBack(Element* child)
     }
 }
 
+void Element::applyClip(BatchRenderer* batch) const
+{
+    if (!batch)
+        return;
+    batch->SetClipRect(static_cast<float>(mAbsoluteClippingRect.x),
+                       static_cast<float>(mAbsoluteClippingRect.y),
+                       static_cast<float>(mAbsoluteClippingRect.width),
+                       static_cast<float>(mAbsoluteClippingRect.height));
+}
+
 bool Element::isPointInside(int x, int y) const
 {
     return UI::isPointInside(mAbsoluteRect, x, y);

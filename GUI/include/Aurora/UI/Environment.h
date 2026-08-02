@@ -4,6 +4,7 @@
 #include "Aurora/UI/Event.h"
 #include "Aurora/UI/EventReceiver.h"
 #include "Aurora/UI/Skin.h"
+#include "Aurora/UI/ClipboardProvider.h"
 #include <memory>
 
 namespace Aurora
@@ -20,6 +21,12 @@ class Window;
 class ScrollBar;
 class ListBox;
 class ComboBox;
+class TabControl;
+class EditBox;
+class FileOpenDialog;
+class FileListView;
+class Image;
+class Toolbar;
 
 class Environment
 {
@@ -39,7 +46,7 @@ public:
     void onMousePressed(int x, int y, int button);
     void onMouseReleased(int x, int y, int button);
     void onMouseWheel(int x, int y, int delta);
-    void onKeyPressed(int keyCode);
+    void onKeyPressed(int keyCode, bool ctrl = false);
     void onKeyReleased(int keyCode);
     void onCharacter(int character);
 
@@ -59,6 +66,9 @@ public:
 
     Element* getHovered() const { return mHovered; }
 
+    void setClipboardProvider(ClipboardProvider* provider) { mClipboard = provider; }
+    ClipboardProvider* getClipboardProvider() const { return mClipboard; }
+
     // Forward a GUI event that reached the root to the user event receiver.
     bool onGuiEvent(const Event& event);
 
@@ -77,6 +87,19 @@ public:
     class ListBox* addListBox(const IntRect& rect, Element* parent = nullptr,
                                int id = -1, bool drawBack = true);
     class ComboBox* addComboBox(const IntRect& rect, Element* parent = nullptr, int id = -1);
+    class TabControl* addTabControl(const IntRect& rect, Element* parent = nullptr, int id = -1);
+    class EditBox* addEditBox(const IntRect& rect, Element* parent = nullptr, int id = -1,
+                              const std::string& text = "", bool border = true);
+    class FileOpenDialog* addFileOpenDialog(const std::string& title, Element* parent = nullptr,
+                                            int id = -1, const std::string& startDir = "");
+    class FileOpenDialog* addSelectFolderDialog(const std::string& title, Element* parent = nullptr,
+                                                int id = -1, const std::string& startDir = "");
+    class FileOpenDialog* addImageOpenDialog(const std::string& title, Element* parent = nullptr,
+                                             int id = -1, const std::string& startDir = "");
+    class FileListView* addFileListView(const IntRect& rect, Element* parent = nullptr,
+                                        int id = -1, bool drawBack = true);
+    class Image* addImage(const IntRect& rect, Element* parent = nullptr, int id = -1);
+    class Toolbar* addToolbar(Element* parent = nullptr, int id = -1);
 
 private:
     Element* getElementAt(int x, int y, Element* root);
@@ -91,6 +114,7 @@ private:
     Element* mFocus;
     Element* mHovered;
     EventReceiver* mEventReceiver;
+    ClipboardProvider* mClipboard;
 
     int mScreenWidth;
     int mScreenHeight;

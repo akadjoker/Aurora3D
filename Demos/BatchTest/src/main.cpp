@@ -46,6 +46,34 @@ int main(int, char**)
     }
     batch.Resize(window.getWidth(), window.getHeight());
 
+    // Small checkerboard texture, just to have something with real UVs to
+    // test DrawTexture against the soft-clip rect (rotated, so the UV
+    // interpolation added to EmitTexturedTriangle gets exercised).
+    GLuint checkerTex = 0;
+    {
+        const int TS = 16;
+        unsigned char pixels[TS * TS * 4];
+        for (int py = 0; py < TS; ++py)
+        {
+            for (int px = 0; px < TS; ++px)
+            {
+                bool on = ((px / 2) + (py / 2)) % 2 == 0;
+                int idx = (py * TS + px) * 4;
+                pixels[idx + 0] = on ? 255 : 40;
+                pixels[idx + 1] = on ? 200 : 40;
+                pixels[idx + 2] = 60;
+                pixels[idx + 3] = 255;
+            }
+        }
+        glGenTextures(1, &checkerTex);
+        glBindTexture(GL_TEXTURE_2D, checkerTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, TS, TS, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+
     // -----------------------------------------------------------------------
     // Camera
     // -----------------------------------------------------------------------
@@ -70,6 +98,11 @@ int main(int, char**)
     // Ellipse/Arc/Ring/Polygon/Polyline/Triangle/ThickLine all render).
     bool show2DTest = false;
 
+    // Press C to toggle the soft-clip test screen: a rect follows the mouse
+    // and clips the shapes drawn underneath it (fill, outline, lines, and a
+    // rotated rect to check clipping still works against a rotated quad).
+    bool showClipTest = false;
+
     while (window.isOpen())
     {
         Clock::time_point now = Clock::now();
@@ -83,7 +116,8 @@ int main(int, char**)
         angle += 30.f * dt; // degrees/sec
         if (angle > 360.f) angle -= 360.f;
 
-        if (Input::IsKeyPressed(KEY_T)) show2DTest = !show2DTest;
+        if (Input::IsKeyPressed(KEY_T)) { show2DTest = !show2DTest; showClipTest = false; }
+        if (Input::IsKeyPressed(KEY_C)) { showClipTest = !showClipTest; show2DTest = false; }
 
         // FPS counter
         fpsTime += dt;
@@ -168,6 +202,101 @@ int main(int, char**)
             batch.SetColor((unsigned char)120, (unsigned char)255, (unsigned char)180, (unsigned char)255);
             float pts[] = { 900.f, 260.f, 940.f, 180.f, 980.f, 240.f, 1020.f, 190.f, 1060.f, 250.f };
             batch.DrawPolyline(pts, 5);
+
+            batch.DrawRenderBatch();
+            window.swapBuffers();
+            continue;
+        }
+
+        if (showClipTest)
+        {
+            // ------------------------------------------------------------
+            // Soft-clip test screen — clip rect follows the mouse.
+            // ------------------------------------------------------------
+            Mat4 ortho2D = Mat4::Ortho(0.f, (float)W, (float)H, 0.f, -1.f, 1.f);
+            batch.SetProjection(ortho2D);
+            batch.SetDepthTest(false);
+            batch.SetDepthWrite(false);
+            batch.SetBlend(true);
+            batch.SetCullFace(false);
+
+            batch.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)255, (unsigned char)255);
+            batch.DrawText(10.f, 10.f, 16.f, "SOFT CLIP TEST (press C to go back)");
+            batch.DrawText(10.f, 30.f, 12.f, "Clip rect follows the mouse - fill/outline/line/rotated rect");
+
+            float mx = (float)Input::GetMouseX();
+            float my = (float)Input::GetMouseY();
+            float clipW = 260.f, clipH = 180.f;
+            float clipX = mx - clipW * 0.5f;
+            float clipY = my - clipH * 0.5f;
+
+            batch.SetClipRect(clipX, clipY, clipW, clipH);
+
+            // Filled rect
+            batch.SetColor((unsigned char)80, (unsigned char)160, (unsigned char)255, (unsigned char)255);
+            batch.DrawRect(200.f, 150.f, 140.f, 100.f, true);
+
+            // Outline rect
+            batch.SetColor((unsigned char)255, (unsigned char)120, (unsigned char)80, (unsigned char)255);
+            batch.DrawRect(420.f, 150.f, 140.f, 100.f, false);
+
+            // Rotated filled rect — the interesting case: axis-aligned clip
+            // rect against a rotated quad, needs Sutherland-Hodgman (not a
+            // simple min/max test) to clip correctly.
+            batch.SetColor((unsigned char)120, (unsigned char)255, (unsigned char)140, (unsigned char)255);
+            batch.PushMatrix();
+            batch.Translate(680.f, 200.f, 0.f);
+            batch.Rotate(angle, 0.f, 0.f, 1.f);
+            batch.DrawRect(-70.f, -50.f, 140.f, 100.f, true);
+            batch.PopMatrix();
+
+            // Rotated outline rect
+            batch.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)120, (unsigned char)255);
+            batch.PushMatrix();
+            batch.Translate(920.f, 200.f, 0.f);
+            batch.Rotate(-angle * 1.5f, 0.f, 0.f, 1.f);
+            batch.DrawRect(-60.f, -60.f, 120.f, 120.f, false);
+            batch.PopMatrix();
+
+            // Diagonal lines across the whole screen
+            batch.SetColor((unsigned char)200, (unsigned char)200, (unsigned char)255, (unsigned char)255);
+            batch.DrawLine(0.f, 0.f, (float)W, (float)H);
+            batch.DrawLine(0.f, (float)H, (float)W, 0.f);
+
+            // Circle (outline), filled ellipse and filled polygon — all go
+            // through the same EmitLine/EmitTriangle clip path as the rects.
+            batch.SetColor((unsigned char)255, (unsigned char)160, (unsigned char)220, (unsigned char)255);
+            batch.DrawCircle(300.f, 380.f, 70.f, 32);
+
+            batch.SetColor((unsigned char)160, (unsigned char)255, (unsigned char)255, (unsigned char)255);
+            batch.DrawEllipse(480.f, 380.f, 90.f, 60.f, true, 32);
+
+            batch.SetColor((unsigned char)255, (unsigned char)220, (unsigned char)160, (unsigned char)255);
+            batch.DrawPolygon(680.f, 380.f, 6, 70.f, angle, true);
+
+            batch.SetColor((unsigned char)220, (unsigned char)160, (unsigned char)255, (unsigned char)255);
+            batch.DrawRing(880.f, 380.f, 35.f, 70.f, true, 32);
+
+            // Rotated textured quad — checks UV clip against a rotated quad
+            // (DrawTexture/EmitTexturedTriangle path, same as GUI images will use).
+            batch.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)255, (unsigned char)255);
+            batch.PushMatrix();
+            batch.Translate(300.f, 560.f, 0.f);
+            batch.Rotate(angle * 2.f, 0.f, 0.f, 1.f);
+            batch.DrawTexture(checkerTex, -70.f, -70.f, 140.f, 140.f);
+            batch.PopMatrix();
+
+            // Text — glyphs go through the same EmitTexturedTriangle path now,
+            // so they clip too (needed for GUI text inside a scrolled widget).
+            batch.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)255, (unsigned char)255);
+            batch.DrawText(500.f, 500.f, 24.f, "Clipped\ntext test\nline three");
+
+            batch.ClearClipRect();
+
+            // Draw the clip rect border itself, unclipped, so it's always
+            // fully visible on top of the clipped content.
+            batch.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)0, (unsigned char)255);
+            batch.DrawRect(clipX, clipY, clipW, clipH, false);
 
             batch.DrawRenderBatch();
             window.swapBuffers();
@@ -297,6 +426,7 @@ int main(int, char**)
         window.swapBuffers();
     }
 
+    glDeleteTextures(1, &checkerTex);
     batch.Shutdown();
     window.destroy();
     return 0;

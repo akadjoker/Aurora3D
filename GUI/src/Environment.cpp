@@ -6,6 +6,13 @@
 #include "Aurora/UI/Widgets/ScrollBar.h"
 #include "Aurora/UI/Widgets/ListBox.h"
 #include "Aurora/UI/Widgets/ComboBox.h"
+#include "Aurora/UI/Widgets/TabControl.h"
+#include "Aurora/UI/Widgets/EditBox.h"
+#include "Aurora/UI/Widgets/FileOpenDialog.h"
+#include "Aurora/UI/Widgets/FileListView.h"
+#include "Aurora/UI/Widgets/Image.h"
+#include "Aurora/UI/Widgets/Toolbar.h"
+#include "Aurora/FileSystem.h"
 #include "Aurora/Batch.h"
 
 namespace Aurora
@@ -18,6 +25,7 @@ Environment::Environment(BatchRenderer* batch, int screenWidth, int screenHeight
     , mFocus(nullptr)
     , mHovered(nullptr)
     , mEventReceiver(nullptr)
+    , mClipboard(nullptr)
     , mScreenWidth(screenWidth)
     , mScreenHeight(screenHeight)
     , mLastMouseX(-1)
@@ -70,6 +78,12 @@ void Environment::drawAll()
 {
     if (mRoot)
         mRoot->draw();
+
+    // Every widget sets its own clip rect before drawing; clear it after the
+    // whole tree so it doesn't leak into whatever's drawn next (3D scene,
+    // another HUD pass, ...).
+    if (mBatch)
+        mBatch->ClearClipRect();
 }
 
 void Environment::onMouseMove(int x, int y)
@@ -206,13 +220,14 @@ void Environment::onMouseWheel(int x, int y, int delta)
     }
 }
 
-void Environment::onKeyPressed(int keyCode)
+void Environment::onKeyPressed(int keyCode, bool ctrl)
 {
     if (mFocus)
     {
         Event evt;
         evt.type = EventType::KeyPressed;
         evt.keyCode = keyCode;
+        evt.ctrl = ctrl;
         evt.caller = mFocus;
         mFocus->onEvent(evt);
     }
@@ -404,6 +419,95 @@ ComboBox* Environment::addComboBox(const IntRect& rect, Element* parent, int id)
     Element* p = parent ? parent : mRoot.get();
     ComboBox* cb = new ComboBox(this, p, id, rect);
     return cb;
+}
+
+TabControl* Environment::addTabControl(const IntRect& rect, Element* parent, int id)
+{
+    if (!mRoot)
+        return nullptr;
+
+    Element* p = parent ? parent : mRoot.get();
+    TabControl* tc = new TabControl(this, p, id, rect);
+    return tc;
+}
+
+EditBox* Environment::addEditBox(const IntRect& rect, Element* parent, int id,
+                                 const std::string& text, bool border)
+{
+    if (!mRoot)
+        return nullptr;
+
+    Element* p = parent ? parent : mRoot.get();
+    EditBox* eb = new EditBox(this, p, id, rect, border);
+    eb->setText(text);
+    return eb;
+}
+
+FileOpenDialog* Environment::addFileOpenDialog(const std::string& title, Element* parent,
+                                               int id, const std::string& startDir)
+{
+    if (!mRoot)
+        return nullptr;
+
+    if (!startDir.empty())
+        FileSystem::getSingleton().setWorkingDirectory(startDir);
+
+    Element* p = parent ? parent : mRoot.get();
+    const IntRect& parentRect = p->getAbsoluteRect();
+
+    const int FOD_WIDTH = 460;
+    const int FOD_HEIGHT = 360;
+    IntRect rect((parentRect.width - FOD_WIDTH) / 2, (parentRect.height - FOD_HEIGHT) / 2,
+                FOD_WIDTH, FOD_HEIGHT);
+
+    FileOpenDialog* dlg = new FileOpenDialog(this, p, id, rect);
+    dlg->setText(title);
+    return dlg;
+}
+
+FileOpenDialog* Environment::addSelectFolderDialog(const std::string& title, Element* parent,
+                                                   int id, const std::string& startDir)
+{
+    FileOpenDialog* dlg = addFileOpenDialog(title, parent, id, startDir);
+    if (dlg)
+        dlg->setFolderMode(true);
+    return dlg;
+}
+
+FileOpenDialog* Environment::addImageOpenDialog(const std::string& title, Element* parent,
+                                                int id, const std::string& startDir)
+{
+    FileOpenDialog* dlg = addFileOpenDialog(title, parent, id, startDir);
+    if (dlg)
+        dlg->setShowPreview(true);
+    return dlg;
+}
+
+FileListView* Environment::addFileListView(const IntRect& rect, Element* parent, int id, bool drawBack)
+{
+    if (!mRoot)
+        return nullptr;
+
+    Element* p = parent ? parent : mRoot.get();
+    return new FileListView(this, p, id, rect, drawBack);
+}
+
+Image* Environment::addImage(const IntRect& rect, Element* parent, int id)
+{
+    if (!mRoot)
+        return nullptr;
+
+    Element* p = parent ? parent : mRoot.get();
+    return new Image(this, p, id, rect);
+}
+
+Toolbar* Environment::addToolbar(Element* parent, int id)
+{
+    if (!mRoot)
+        return nullptr;
+
+    Element* p = parent ? parent : mRoot.get();
+    return new Toolbar(this, p, id);
 }
 
 } // namespace UI

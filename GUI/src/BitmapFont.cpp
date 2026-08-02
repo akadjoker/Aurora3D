@@ -1,6 +1,7 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "Aurora/UI/BitmapFont.h"
 #include "Aurora/Batch.h"
+#include "Aurora/FileSystem.h"
 #include <cstdio>
 #include <cstring>
 
@@ -46,31 +47,14 @@ bool BitmapFont::loadFromFile(const std::string& filename, float sizePixels)
 bool BitmapFont::loadFromFile(const std::string& filename, float sizePixels,
                                 const std::vector<FontRange>& ranges)
 {
-    FILE* f = fopen(filename.c_str(), "rb");
-    if (!f)
+    ByteArray data = FileSystem::getSingleton().readBinary(filename);
+    if (data.empty())
     {
-        printf("BitmapFont: failed to open '%s'\n", filename.c_str());
+        printf("BitmapFont: failed to read '%s'\n", filename.c_str());
         return false;
     }
 
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    if (size <= 0)
-    {
-        fclose(f);
-        return false;
-    }
-
-    mFontData.resize(static_cast<size_t>(size));
-    if (fread(mFontData.data(), 1, static_cast<size_t>(size), f) != static_cast<size_t>(size))
-    {
-        fclose(f);
-        mFontData.clear();
-        return false;
-    }
-    fclose(f);
+    mFontData.assign(data.data(), data.data() + data.size());
 
     return buildAtlas(sizePixels, ranges);
 }
@@ -338,22 +322,9 @@ void BitmapFont::drawText(BatchRenderer* batch, const std::string& text,
         if (q.x0 == q.x1 || q.y0 == q.y1)
             continue;
 
-        batch->SetTextureId(mAtlasHandle);
-        batch->Begin(0x0007); // MODE_QUADS
-
-        batch->SetTexcoord(q.s0, q.t0);
-        batch->Vertex3(q.x0, q.y0, 0.0f);
-
-        batch->SetTexcoord(q.s1, q.t0);
-        batch->Vertex3(q.x1, q.y0, 0.0f);
-
-        batch->SetTexcoord(q.s1, q.t1);
-        batch->Vertex3(q.x1, q.y1, 0.0f);
-
-        batch->SetTexcoord(q.s0, q.t1);
-        batch->Vertex3(q.x0, q.y1, 0.0f);
-
-        batch->End();
+ 
+        batch->DrawTexture(mAtlasHandle, q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0,
+                           q.s0, q.t0, q.s1 - q.s0, q.t1 - q.t0);
     }
 }
 

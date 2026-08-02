@@ -51,6 +51,24 @@ public:
     bool writeBinary(const std::string& path, const ByteArray& data) const;
     bool writeText(const std::string& path, const std::string& text) const;
 
+    // Real on-disk directory browsing (file/folder-open dialogs, etc.) —
+    // unlike exists()/readBinary()/... above, this is NOT archive-aware and
+    // NOT search-path-relative: it lists exactly what's on disk at `path`,
+    // same distinction Irrlicht draws between IFileSystem (path resolution)
+    // and IFileList (a literal directory's contents). Implemented once here
+    // (not per-platform) via POSIX dirent/stat or Win32 FindFirstFile.
+    struct DirEntry
+    {
+        std::string name; // filename/dirname only, no path
+        bool isDirectory;
+        uint64 size;       // bytes; 0 for directories
+        int64 modifiedTime; // seconds since epoch, for Detail-view sorting/display
+    };
+    std::vector<DirEntry> listDirectory(const std::string& path) const;
+    bool isDirectory(const std::string& path) const;
+    std::string getWorkingDirectory() const;
+    bool setWorkingDirectory(const std::string& path);
+
     /**
      * Get the singleton instance of the file system.
      * The platform must initialize this with a concrete implementation.
