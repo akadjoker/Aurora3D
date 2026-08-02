@@ -25,7 +25,9 @@ from mcf import (Writer, MCF_MESH_MAGIC, MCF_SKEL_MAGIC, MCF_ANIM_MAGIC,
                  CHUNK_KEYS,
                  MCFS_POSITION, MCFS_NORMAL, MCFS_TEXCOORD,
                  MCFT_FLOAT2, MCFT_FLOAT3, MCFT_UBYTE4, MCFT_FLOAT4,
-                 MCFK_PBR, MCFSURF_SKINNED, TYPE_SIZE)
+                 MCFK_PBR, MCFTEX_ALBEDO, MCFSURF_SKINNED, TYPE_SIZE)
+import glob
+import re
 
 # ──────────────────────────────────────────────────────────────────────────
 # OGRE XML parser (schema-compatible with OGRE 1.10 .. 14.x)
@@ -80,6 +82,56 @@ def parse_mesh(path):
                    'submesh', 'sharedgeometry', 'geometry'):
             elem.clear()
     return submeshes, shared
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# OGRE .material script parser (minimal - just enough to resolve a
+# submesh's material name to its diffuse texture filename)
+# ──────────────────────────────────────────────────────────────────────────
+def parse_ogre_materials(paths):
+    """Returns {materialName: diffuseTextureFilename}. Scans each .material
+    file's top-level `material NAME { ... }` blocks and takes the first
+    `texture <file>` line found inside (Sinbad's own materials, and most
+    simple OGRE assets, only ever have the one diffuseMap texture_unit -
+    good enough for CHUNK_MATS's basic albedo slot; normal/specular maps
+    aren't captured by this pass)."""
+    materials = {}
+    name_re = re.compile(r'^\s*material\s+(\S+)')
+    texture_re = re.compile(r'^\s*texture\s+(\S+)')
+    for path in paths:
+        try:
+            with open(path, 'r', encoding='utf-8', errors='replace') as f:
+                text = f.read()
+        except OSError:
+            continue
+        cur_name = None
+        cur_texture = None
+        depth = 0
+        entered = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith('//'):
+                continue
+            m = name_re.match(line)
+            if m and depth == 0 and cur_name is None:
+                cur_name = m.group(1)
+                cur_texture = None
+                entered = False
+            if cur_name is not None and cur_texture is None:
+                tm = texture_re.match(line)
+                if tm:
+                    cur_texture = tm.group(1)
+            depth += stripped.count('{') - stripped.count('}')
+            if depth > 0:
+                entered = True
+            if entered and depth <= 0 and cur_name is not None:
+                materials[cur_name] = cur_texture or ''
+                cur_name = None
+    return materials
+
+
+def find_material_files(mesh_path):
+    return sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(mesh_path)) or '.', '*.material')))
 
 
 def quat_from_angle_axis(angle, axis):
@@ -264,12 +316,13 @@ def combine_bone_weights(assign, vcount):
     return joints, weights
 
 
-def build_mats(n, textures=None):
-    """textures: {mat_index: [(MCFTEX_*, uvSet, scale, path), ...]}"""
+def build_mats(names, textures=None):
+    """names: list of material names (one per submesh, index = mat_index).
+    textures: {mat_index: [(MCFTEX_*, uvSet, scale, path), ...]}"""
     w = Writer()
-    w.u32(n)
-    for i in range(n):
-        w.cstr("Material_%d" % i)
+    w.u32(len(names))
+    for i, name in enumerate(names):
+        w.cstr(name or ("Material_%d" % i))
         w.u8(MCFK_PBR)
         for v in (0.65, 0.65, 0.65):
             w.f32(v)
@@ -361,9 +414,27 @@ def write_mcf(mesh_path, out_base, detail_uv):
     print(f"Parsing mesh: {mesh_path}")
     submeshes, shared = parse_mesh(mesh_path)
 
+    # Resolve each submesh's material name (already captured by parse_mesh
+    # from <submesh material="...">) against every *.material script sitting
+    # next to the mesh, so CHUNK_MATS ships real names + a real albedo
+    # texture path instead of the "Material_N, no textures" placeholder this
+    # used to write - see MeshManager::loadSkeletal's caller-side comment on
+    # why the reader can't fabricate this data itself.
+    material_files = find_material_files(mesh_path)
+    resolved = parse_ogre_materials(material_files)
+    mat_names = [sm['material'] for sm in submeshes]
+    mat_textures = {}
+    for i, name in enumerate(mat_names):
+        tex = resolved.get(name)
+        if tex:
+            mat_textures[i] = [(MCFTEX_ALBEDO, 0, 1.0, tex)]
+    if material_files:
+        print(f"  materials: {len(material_files)} script(s) found, "
+              f"{sum(1 for i in mat_textures)} / {len(mat_names)} submesh material(s) resolved to a texture")
+
     w = Writer()
     w.header(MCF_MESH_MAGIC)
-    w.chunk(CHUNK_MATS, build_mats(len(submeshes)))
+    w.chunk(CHUNK_MATS, build_mats(mat_names, mat_textures))
     vdcl, stride = build_vdcl(detail_uv)
     w.chunk(CHUNK_VDCL, vdcl)
 

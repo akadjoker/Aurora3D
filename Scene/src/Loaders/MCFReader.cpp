@@ -3,6 +3,7 @@
 #include "Aurora/Scene/Animation/AnimationClip.h"
 #include "Aurora/Mesh.h"
 #include "Aurora/HardwareBuffer.h"
+#include "Aurora/Scene/MeshManager.h"
 #include "Aurora/Log.h"
 #include <cstring>
 #include <unordered_map>
@@ -413,12 +414,16 @@ namespace Aurora
                 const bool skinned = (rs.flags & MCFSURF_SKINNED) && rs.hasSkin &&
                                      rs.joints.size() == rs.vbufVCount;
 
-                // Aurora always renders POSITION+NORMAL+TEXCOORD0, plus (when
-                // skinned) BLEND_WEIGHTS+BLEND_INDICES, all interleaved into one
-                // VBO - unlike the reference loader's SoA/CPU-skinning layout,
-                // this is a real GPU-skinned vertex buffer.
-                const size_t dstStride = skinned ? (sizeof(float) * 8 + sizeof(float) * 4 + 4)
-                                                  : sizeof(float) * 8;
+                // Aurora always renders POSITION+NORMAL+TEXCOORD0+TANGENT, plus
+                // (when skinned) BLEND_WEIGHTS+BLEND_INDICES, all interleaved
+                // into one VBO - unlike the reference loader's SoA/CPU-skinning
+                // layout, this is a real GPU-skinned vertex buffer. TANGENT is
+                // left zeroed here and filled in by MeshManager::generateTangents()
+                // right after the SubMesh is built (below) - the MCF format
+                // doesn't author tangents, this engine derives them the same
+                // way WavefrontObjReader falls back to generateNormals().
+                const size_t dstStride = skinned ? (sizeof(float) * 8 + sizeof(float) * 4 + sizeof(float) * 4 + 4)
+                                                  : (sizeof(float) * 8 + sizeof(float) * 4);
                 std::vector<u8> dst(dstStride * rs.vbufVCount);
 
                 for (u32 v = 0; v < rs.vbufVCount; ++v)
@@ -451,16 +456,19 @@ namespace Aurora
                     fout[0] = px; fout[1] = py; fout[2] = pz;
                     fout[3] = nx; fout[4] = ny; fout[5] = nz;
                     fout[6] = u;  fout[7] = uvv;
+                    // fout[8..11] (TANGENT) left zeroed - filled in below by
+                    // MeshManager::generateTangents() once the whole SubMesh
+                    // (positions+normals+uv0+indices) exists to compute from.
 
                     if (skinned)
                     {
                         const SkinJoints& j = rs.joints[v];
                         const SkinWeights& w = rs.weights[v];
-                        std::memcpy(out + sizeof(float) * 8, w.w, sizeof(float) * 4);
-                        out[sizeof(float) * 8 + sizeof(float) * 4 + 0] = j.j[0];
-                        out[sizeof(float) * 8 + sizeof(float) * 4 + 1] = j.j[1];
-                        out[sizeof(float) * 8 + sizeof(float) * 4 + 2] = j.j[2];
-                        out[sizeof(float) * 8 + sizeof(float) * 4 + 3] = j.j[3];
+                        std::memcpy(out + sizeof(float) * 12, w.w, sizeof(float) * 4);
+                        out[sizeof(float) * 12 + sizeof(float) * 4 + 0] = j.j[0];
+                        out[sizeof(float) * 12 + sizeof(float) * 4 + 1] = j.j[1];
+                        out[sizeof(float) * 12 + sizeof(float) * 4 + 2] = j.j[2];
+                        out[sizeof(float) * 12 + sizeof(float) * 4 + 3] = j.j[3];
                     }
                 }
 
@@ -472,10 +480,11 @@ namespace Aurora
                 decl->addElement(0, 0, VET_FLOAT3, VES_POSITION);
                 decl->addElement(0, sizeof(float) * 3, VET_FLOAT3, VES_NORMAL);
                 decl->addElement(0, sizeof(float) * 6, VET_FLOAT2, VES_TEXTURE_COORDINATES, 0);
+                decl->addElement(0, sizeof(float) * 8, VET_FLOAT4, VES_TANGENT);
                 if (skinned)
                 {
-                    decl->addElement(0, sizeof(float) * 8, VET_FLOAT4, VES_BLEND_WEIGHTS);
-                    decl->addElement(0, sizeof(float) * 8 + sizeof(float) * 4, VET_UBYTE4, VES_BLEND_INDICES);
+                    decl->addElement(0, sizeof(float) * 12, VET_FLOAT4, VES_BLEND_WEIGHTS);
+                    decl->addElement(0, sizeof(float) * 12 + sizeof(float) * 4, VET_UBYTE4, VES_BLEND_INDICES);
                 }
 
                 sm->vertexData->vertexCount = rs.vbufVCount;
@@ -501,6 +510,8 @@ namespace Aurora
                 ib->unlock();
                 sm->indexData->indexCount = rs.indices.size();
                 sm->indexData->indexBuffer = ib;
+
+                MeshManager::getSingleton().generateTangents(sm);
             }
 
             return true;

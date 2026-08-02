@@ -361,6 +361,20 @@ target_include_directories(MCFTest PRIVATE
 )
 target_link_libraries(MCFTest Aurora AuroraScene)
 
+# SandboxDemo - nobiax_modular building kit laid out to match Learning-Game-
+# AI-Programming-with-Lua's chapter_1_introduction Sandbox.lua scene (see
+# Demos/SandboxDemo/src/main.cpp's own header comment).
+set(SANDBOXDEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/SandboxDemo)
+add_executable(SandboxDemo
+    ${SANDBOXDEMO_DIR}/src/main.cpp
+)
+target_include_directories(SandboxDemo PRIVATE
+    ${PLATFORM_DIR}/src/SDL
+    ${SDL2_INCLUDE_DIRS}
+    ${SCENE_DIR}/src
+)
+target_link_libraries(SandboxDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
+
 # SponzaDemo - real Wavefront .obj level (Crytek Sponza) through the CSM
 # pipeline, stress-testing WavefrontObjReader + texturing against a big
 # multi-material mesh instead of the small procedural/column scenes.

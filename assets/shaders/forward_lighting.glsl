@@ -31,7 +31,7 @@ uniform int uLightCount;
 // existing shading model, PBR is a separate concern layered on top later).
 // Shared between Aurora_EvaluateLights' loop (forward) and
 // deferred_light.frag's single-light pass (indexed 0, one light per call).
-vec3 Aurora_EvaluateSingleLight(int i, vec3 worldPos, vec3 normal, vec3 viewDir, vec3 albedo)
+vec3 Aurora_EvaluateSingleLight(int i, vec3 worldPos, vec3 normal, vec3 viewDir, vec3 albedo, float specStrength)
 {
     float type = uLightType[i];
     vec3 toLight;
@@ -64,7 +64,7 @@ vec3 Aurora_EvaluateSingleLight(int i, vec3 worldPos, vec3 normal, vec3 viewDir,
 
     vec3 halfVec = normalize(toLight + viewDir);
     float specAngle = max(dot(normal, halfVec), 0.0);
-    vec3 specular = uLightSpecular[i] * pow(specAngle, 32.0) * step(0.0001, ndotl);
+    vec3 specular = uLightSpecular[i] * pow(specAngle, 32.0) * step(0.0001, ndotl) * specStrength;
 
     return (diffuse + specular) * atten;
 }
@@ -73,13 +73,13 @@ vec3 Aurora_EvaluateSingleLight(int i, vec3 worldPos, vec3 normal, vec3 viewDir,
 // culled per-object on the CPU - see file header). Ambient/ shadow are the
 // caller's own responsibility (see csm_scene.frag for how the two combine
 // with Aurora_SampleCSM).
-vec3 Aurora_EvaluateLights(vec3 worldPos, vec3 normal, vec3 viewDir, vec3 albedo)
+vec3 Aurora_EvaluateLights(vec3 worldPos, vec3 normal, vec3 viewDir, vec3 albedo, float specStrength)
 {
     vec3 result = vec3(0.0);
     for (int i = 0; i < AURORA_MAX_LIGHTS; ++i)
     {
         if (i >= uLightCount) break;
-        result += Aurora_EvaluateSingleLight(i, worldPos, normal, viewDir, albedo);
+        result += Aurora_EvaluateSingleLight(i, worldPos, normal, viewDir, albedo, specStrength);
     }
     return result;
 }

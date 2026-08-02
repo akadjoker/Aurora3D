@@ -11,11 +11,8 @@ uniform mat4 uModel;
 uniform mat4 uView;
 uniform mat4 uProj;
 
-// GPU skinning - see csm_scene.vert's own comment on this block. Without it
-// an animated mesh's caster pass draws its bind pose, so the shadow stays
-// frozen while the lit mesh itself deforms (RenderSystem::setBonePalette is
-// applied for the caster pass too, see Scene::renderShadowCastersRecursive).
-#define AURORA_MAX_BONES 64
+ 
+#define AURORA_MAX_BONES 90
 uniform mat4 uBoneMatrices[AURORA_MAX_BONES];
 uniform float uUseSkinning;
 

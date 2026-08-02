@@ -119,7 +119,19 @@ bool MeshManager::generateTangents(SubMesh* subMesh)
         normals[i] = readVec(normBase, normVertexSize, vd->vertexStart, normElem, i, 3);
     }
 
+    // Lengyel's method: both tangent AND bitangent come straight out of the
+    // same UV-edge equations (bitangent just swaps which du/dv term pairs
+    // with which edge) - accumulating a REAL per-triangle bitangent here is
+    // what handedness needs; deriving a stand-in from cross(tangent, normal)
+    // (a previous version of this function did that) throws away exactly the
+    // UV-mirroring information handedness exists to capture, since crossing
+    // any tangent with the normal always returns *a* perpendicular vector
+    // regardless of UV winding - it can't tell a mirrored UV island from a
+    // normal one. That bug read as "wrong-shaped" bump mapping on any mesh
+    // with mirrored UVs (mirrored charts are extremely common on modular
+    // kits - two variants of the same wall panel, etc).
     std::vector<Vec3> tangents(positions.size(), Vec3(0.0f, 0.0f, 0.0f));
+    std::vector<Vec3> bitangents(positions.size(), Vec3(0.0f, 0.0f, 0.0f));
     for (size_t i = 0; i + 2 < indices.size(); i += 3)
     {
         unsigned int ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
@@ -135,9 +147,13 @@ bool MeshManager::generateTangents(SubMesh* subMesh)
         float r = 1.0f / denom;
 
         Vec3 tangent = (e1 * dv2 - e2 * dv1) * r;
+        Vec3 bitangent = (e2 * du1 - e1 * du2) * r;
         tangents[ia] = tangents[ia] + tangent;
         tangents[ib] = tangents[ib] + tangent;
         tangents[ic] = tangents[ic] + tangent;
+        bitangents[ia] = bitangents[ia] + bitangent;
+        bitangents[ib] = bitangents[ib] + bitangent;
+        bitangents[ic] = bitangents[ic] + bitangent;
     }
 
     tanBuf->lock();
@@ -154,9 +170,10 @@ bool MeshManager::generateTangents(SubMesh* subMesh)
         float out[4] = {t.x, t.y, t.z, 1.0f};
         if (tanComponents >= 4)
         {
-            // Handedness: -1 if the bitangent would point the "wrong" way.
-            Vec3 bitangent = n.cross(t);
-            out[3] = (bitangent.dot(tangents[i].cross(n)) < 0.0f) ? -1.0f : 1.0f;
+            // Handedness: -1 if the real accumulated bitangent points
+            // opposite cross(normal, tangent) - i.e. this vertex sits on a
+            // mirrored UV island.
+            out[3] = (n.cross(t).dot(bitangents[i]) < 0.0f) ? -1.0f : 1.0f;
         }
 
         unsigned char* v = tanBase + (vd->vertexStart + i) * tanVertexSize + tanElem->offset;
