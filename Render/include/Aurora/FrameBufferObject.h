@@ -29,6 +29,10 @@ public:
     void setDrawBuffers(unsigned int count);
     // Attach a depth texture surface at GL_DEPTH_ATTACHMENT. Binds the FBO.
     void attachDepth(const TextureBuffer& surface);
+    // Marks this FBO as depth-only (glDrawBuffer/glReadBuffer = GL_NONE) -
+    // required for completeness on some drivers when no colour attachment
+    // exists, e.g. shadow-map depth targets. Binds the FBO.
+    void setNoColourBuffer();
     // Attach an existing depth renderbuffer at GL_DEPTH_ATTACHMENT. Binds the FBO.
     void attachDepthRenderBuffer(GLuint rbo);
 

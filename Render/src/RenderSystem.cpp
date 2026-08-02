@@ -14,6 +14,7 @@
 #include "Aurora/Viewport.h"
 #include "Aurora/Light.h"
 #include "Aurora/RenderPipeline.h"
+#include "Aurora/Shadow/CascadedShadowMap.h"
 #include "Aurora/Log.h"
 #include <algorithm>
 
@@ -249,6 +250,7 @@ void RenderSystem::setProjection(const Mat4& proj)
 void RenderSystem::setView(const Mat4& view)
 {
     mView = view;
+    mCameraWorldPosition = mView.inverted().getTrans();
     ++mCameraUniformVersion;
 }
 
@@ -270,6 +272,61 @@ void RenderSystem::uploadCameraUniforms()
     GLint viewLoc = mBoundProgram->getUniformLocation("uView");
     if (projLoc >= 0) mBoundProgram->setUniformMat4(projLoc, mProjection);
     if (viewLoc >= 0) mBoundProgram->setUniformMat4(viewLoc, mView);
+
+    // Shadow-map uniforms piggyback on the same per-(program,camera-version)
+    // gate as uProj/uView above - the shadow data itself only changes once a
+    // frame (Scene::updateShadowMaps() runs before the main camera's
+    // setProjection/setView call that bumps mCameraUniformVersion), so this
+    // is exactly the right cadence and needs no separate version counter.
+    // A shader that doesn't declare any uCsm* uniform pays only the failed
+    // getUniformLocation() lookups, same as it already does for uModel.
+    if (mShadowMap && mShadowMap->getShadowMapArray())
+    {
+        // Fixed unit past the low indices materials use for their own
+        // diffuse/normal/etc. texture units, so the two never collide.
+        const unsigned int kShadowMapTextureUnit = 6;
+
+        GLint texLoc = mBoundProgram->getUniformLocation("uCsmShadowMap");
+        if (texLoc >= 0)
+        {
+            mShadowMap->getShadowMapArray()->bind(kShadowMapTextureUnit);
+            mBoundProgram->setUniform1i(texLoc, static_cast<int>(kShadowMapTextureUnit));
+        }
+
+        GLint numLoc = mBoundProgram->getUniformLocation("uCsmNumCascades");
+        if (numLoc >= 0) mBoundProgram->setUniform1i(numLoc, mShadowMap->getNumCascades());
+
+        GLint blendLoc = mBoundProgram->getUniformLocation("uCsmBlendBand");
+        if (blendLoc >= 0) mBoundProgram->setUniform1f(blendLoc, mShadowMap->getBlendBandFraction());
+
+        GLint sizeLoc = mBoundProgram->getUniformLocation("uCsmInvShadowMapSize");
+        if (sizeLoc >= 0 && mShadowMap->getResolution() > 0)
+            mBoundProgram->setUniform1f(sizeLoc, 1.0f / static_cast<float>(mShadowMap->getResolution()));
+
+        for (int i = 0; i < mShadowMap->getNumCascades(); ++i)
+        {
+            std::string idx = "[" + std::to_string(i) + "]";
+
+            GLint vpLoc = mBoundProgram->getUniformLocation("uCsmViewProj" + idx);
+            if (vpLoc >= 0) mBoundProgram->setUniformMat4(vpLoc, mShadowMap->getCascadeViewProj(i));
+
+            GLint cBiasLoc = mBoundProgram->getUniformLocation("uCsmConstantBias" + idx);
+            if (cBiasLoc >= 0) mBoundProgram->setUniform1f(cBiasLoc, mShadowMap->getCascadeConstantBias(i));
+
+            GLint nBiasLoc = mBoundProgram->getUniformLocation("uCsmNormalOffsetBias" + idx);
+            if (nBiasLoc >= 0) mBoundProgram->setUniform1f(nBiasLoc, mShadowMap->getCascadeNormalOffsetBias(i));
+
+            GLint splitLoc = mBoundProgram->getUniformLocation("uCsmSplitDepths" + idx);
+            if (splitLoc >= 0) mBoundProgram->setUniform1f(splitLoc, mShadowMap->getSplitDepth(i));
+
+            GLint pcfLoc = mBoundProgram->getUniformLocation("uCsmPcfRadius" + idx);
+            if (pcfLoc >= 0) mBoundProgram->setUniform1i(pcfLoc, mShadowMap->getPcfRadius(i));
+        }
+        // One extra split-depth entry (splits has numCascades+1 boundaries).
+        GLint lastSplitLoc = mBoundProgram->getUniformLocation(
+            "uCsmSplitDepths[" + std::to_string(mShadowMap->getNumCascades()) + "]");
+        if (lastSplitLoc >= 0) mBoundProgram->setUniform1f(lastSplitLoc, mShadowMap->getSplitDepth(mShadowMap->getNumCascades()));
+    }
 
     mCameraUniformProgram = prog;
     mCameraUniformUploadedVersion = mCameraUniformVersion;
@@ -342,7 +399,7 @@ void RenderSystem::applyPass(Pass* pass)
     src.view = mView;
     src.projection = mProjection;
     src.textureViewProj = mTextureViewProj;
-    src.cameraPosition = mView.inverted().getTrans();
+    src.cameraPosition = mCameraWorldPosition;
     src.time = mTime;
 
     size_t lightCount = 0;

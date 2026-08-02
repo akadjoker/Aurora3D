@@ -4,11 +4,80 @@
 #include "Aurora/GpuProgram.h"
 #include "Aurora/Log.h"
 #include "Aurora/FileSystem.h"
+#include <algorithm>
 #include <vector>
 #include <cstring>
 
 namespace Aurora
 {
+
+// GLSL has no #include, so shared chunks (shadow_csm.glsl, forward3d_lighting
+// .glsl, ...) are pulled in via a line of the form:
+//   #pragma include "shadow_csm.glsl"
+// resolved textually against FileSystem (same search-path convention as any
+// other shader), recursively, before the source ever reaches glShaderSource.
+// includeStack both guards against multiple-inclusion (a chunk pulled in by
+// two different pieces of a shader is only spliced in once) and infinite
+// recursion (a cycle just stops re-including, it doesn't hang).
+static std::string resolveShaderIncludes(const std::string& source, std::vector<std::string>& includeStack, int depth = 0)
+{
+    if (depth > 16)
+    {
+        Log::error("GpuProgram: #pragma include nested too deep (cycle?)");
+        return source;
+    }
+
+    std::string result;
+    result.reserve(source.size());
+    size_t pos = 0;
+    const std::string kDirective = "#pragma include";
+
+    while (pos < source.size())
+    {
+        size_t lineEnd = source.find('\n', pos);
+        size_t lineLen = (lineEnd == std::string::npos ? source.size() : lineEnd) - pos;
+        std::string line = source.substr(pos, lineLen);
+
+        size_t trimStart = line.find_first_not_of(" \t");
+        if (trimStart != std::string::npos && line.compare(trimStart, kDirective.size(), kDirective) == 0)
+        {
+            size_t q1 = line.find('"', trimStart + kDirective.size());
+            size_t q2 = (q1 != std::string::npos) ? line.find('"', q1 + 1) : std::string::npos;
+            if (q1 != std::string::npos && q2 != std::string::npos && q2 > q1)
+            {
+                std::string incName = line.substr(q1 + 1, q2 - q1 - 1);
+                if (std::find(includeStack.begin(), includeStack.end(), incName) == includeStack.end())
+                {
+                    std::string incSource = FileSystem::getSingleton().readText(incName);
+                    if (incSource.empty())
+                    {
+                        Log::error("GpuProgram: #pragma include \"%s\" not found", incName.c_str());
+                    }
+                    else
+                    {
+                        includeStack.push_back(incName);
+                        result += resolveShaderIncludes(incSource, includeStack, depth + 1);
+                        result += "\n";
+                    }
+                }
+            }
+            else
+            {
+                Log::error("GpuProgram: malformed #pragma include line: '%s'", line.c_str());
+            }
+        }
+        else
+        {
+            result += line;
+            result += "\n";
+        }
+
+        if (lineEnd == std::string::npos) break;
+        pos = lineEnd + 1;
+    }
+
+    return result;
+}
 
 GpuProgram::GpuProgram(const std::string& name, const std::string& source, Type type)
     : mName(name), mSource(source), mType(type), mShader(0), mCompiled(false)
@@ -57,15 +126,18 @@ bool GpuProgram::compile()
 
     mShader = glCreateShader(glType);
 
+    std::vector<std::string> includeStack;
+    std::string resolvedSource = resolveShaderIncludes(mSource, includeStack);
+
     // GLSL only allows one #version, and it must be the first thing in the
     // shader. Sources that already ship their own (leading whitespace/blank
     // lines aside) are left untouched; only sources without one get the
     // platform header prepended - keeps both authoring styles working.
-    size_t firstNonSpace = mSource.find_first_not_of(" \t\r\n");
+    size_t firstNonSpace = resolvedSource.find_first_not_of(" \t\r\n");
     bool hasOwnVersion = firstNonSpace != std::string::npos &&
-        mSource.compare(firstNonSpace, 8, "#version") == 0;
+        resolvedSource.compare(firstNonSpace, 8, "#version") == 0;
 
-    std::string full = hasOwnVersion ? mSource : (buildShaderHeader(mType) + mSource);
+    std::string full = hasOwnVersion ? resolvedSource : (buildShaderHeader(mType) + resolvedSource);
     const char* src = full.c_str();
     glShaderSource(mShader, 1, &src, nullptr);
     glCompileShader(mShader);

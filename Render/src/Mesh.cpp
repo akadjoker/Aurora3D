@@ -106,6 +106,8 @@ void SubMesh::getIndices(std::vector<unsigned int>& outIndices) const
 
 BoundingBox SubMesh::getBoundingBox() const
 {
+    if (mBoundsCached) return mCachedBounds;
+
     std::vector<Vec3> positions;
     getPositions(positions);
     if (positions.empty()) return BoundingBox();
@@ -119,7 +121,9 @@ BoundingBox SubMesh::getBoundingBox() const
         if (p.x < mn.x) mn.x = p.x; if (p.y < mn.y) mn.y = p.y; if (p.z < mn.z) mn.z = p.z;
         if (p.x > mx.x) mx.x = p.x; if (p.y > mx.y) mx.y = p.y; if (p.z > mx.z) mx.z = p.z;
     }
-    return BoundingBox(mn, mx);
+    mCachedBounds = BoundingBox(mn, mx);
+    mBoundsCached = true;
+    return mCachedBounds;
 }
 
 BoundingBox Mesh::getBoundingBox() const

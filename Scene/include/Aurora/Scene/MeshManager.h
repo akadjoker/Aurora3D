@@ -10,6 +10,19 @@ namespace Aurora
 namespace Scene
 {
 
+// One material parsed out of a .obj's companion .mtl file (see
+// Loaders/WavefrontObjReader) - only the fields Aurora has a shading path
+// for today (diffuse + normal map). Public here (rather than buried in the
+// obj loader's own header, which lives under src/) so callers of
+// MeshManager::load()'s 3-arg overload can build real Materials/textures
+// from it without reaching into Scene/src.
+struct ObjMaterialInfo
+{
+    std::string name;
+    std::string diffuseTexture; // relative to the .obj's own directory, empty if none
+    std::string normalTexture;  // relative to the .obj's own directory, empty if none
+};
+
 // Owns every Mesh in the engine - creation, file loading and destruction all
 // go through here, so there's a single owner for Mesh lifetime and a single
 // place that knows how to turn a file into a Mesh. Nothing outside
@@ -36,6 +49,21 @@ public:
     // mesh is removed again and nullptr is returned - never leaves a
     // half-filled Mesh registered.
     Mesh* load(const std::string& name, const std::string& filename);
+
+    // Same as above, plus (for "obj" files only - ignored for every other
+    // extension) fills outObjMaterials with every material the .obj's
+    // mtllib declared, so the caller can build real Aurora Materials with
+    // the right textures wired in. See SubMesh::materialName for how a
+    // loaded mesh's submeshes reference these by name.
+    //
+    // objSplitByObject (obj files only) - see WavefrontObjReader.h's
+    // ReadWavefrontObj for what this trades off: true (default) keeps each
+    // source "o" object as its own submesh (needed for per-submesh frustum
+    // culling to have anything to reject on a level where many small
+    // objects share one material); false merges by material alone, fewer/
+    // bigger submeshes. Pick per call based on the scene, not blindly.
+    Mesh* load(const std::string& name, const std::string& filename, std::vector<ObjMaterialInfo>* outObjMaterials,
+               bool objSplitByObject = true);
 
 
     Mesh* createBox(const std::string& name, float sx, float sy, float sz);
@@ -80,6 +108,7 @@ public:
 private:
     MeshManager() {}
     bool loadOgreMesh(const std::string& filename, Mesh* outMesh);
+    bool loadWavefrontObj(const std::string& filename, Mesh* outMesh, std::vector<ObjMaterialInfo>* outMaterials, bool splitByObject);
 
     std::map<std::string, Mesh*> mMeshes;
 };

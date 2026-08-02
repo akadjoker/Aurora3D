@@ -1,5 +1,6 @@
 #include "Aurora/Scene/MeshManager.h"
 #include "Loaders/OgreMeshReader.h"
+#include "Loaders/WavefrontObjReader.h"
 #include "Primitives/MeshPrimitives.h"
 #include "Aurora/FileSystem.h"
 #include "Aurora/Log.h"
@@ -51,18 +52,26 @@ MeshManager::~MeshManager()
 
 Mesh* MeshManager::load(const std::string& name, const std::string& filename)
 {
+    return load(name, filename, nullptr);
+}
+
+Mesh* MeshManager::load(const std::string& name, const std::string& filename, std::vector<ObjMaterialInfo>* outObjMaterials,
+                         bool objSplitByObject)
+{
     size_t dot = filename.find_last_of('.');
     std::string ext = dot == std::string::npos ? "" : filename.substr(dot + 1);
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
 
-    if (ext != "mesh")
-    {
-        Log::error("MeshManager: no loader registered for extension '.%s' (file '%s')", ext.c_str(), filename.c_str());
-        return nullptr;
-    }
-
     Mesh* mesh = createManual(name);
-    if (!loadOgreMesh(filename, mesh))
+    bool ok = false;
+    if (ext == "mesh")
+        ok = loadOgreMesh(filename, mesh);
+    else if (ext == "obj")
+        ok = loadWavefrontObj(filename, mesh, outObjMaterials, objSplitByObject);
+    else
+        Log::error("MeshManager: no loader registered for extension '.%s' (file '%s')", ext.c_str(), filename.c_str());
+
+    if (!ok)
     {
         remove(name);
         return nullptr;
@@ -80,6 +89,18 @@ bool MeshManager::loadOgreMesh(const std::string& filename, Mesh* outMesh)
     }
 
     return ReadOgreMesh(filename, data, outMesh);
+}
+
+bool MeshManager::loadWavefrontObj(const std::string& filename, Mesh* outMesh, std::vector<ObjMaterialInfo>* outMaterials, bool splitByObject)
+{
+    std::string text = FileSystem::getSingleton().readText(filename);
+    if (text.empty())
+    {
+        Log::error("MeshManager: cannot read '%s'", filename.c_str());
+        return false;
+    }
+
+    return ReadWavefrontObj(filename, text, outMesh, outMaterials, splitByObject);
 }
 
 Mesh* MeshManager::createBox(const std::string& name, float sx, float sy, float sz)

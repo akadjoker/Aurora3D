@@ -19,6 +19,7 @@ namespace Aurora
     class Mesh;
     class HardwareVertexBuffer;
     class Light;
+    class CascadedShadowMap;
 
     namespace Scene
     {
@@ -147,6 +148,36 @@ namespace Aurora
             int renderShadowed(RenderSystem &rs, const Mat4 &proj, const Mat4 &view,
                                 Material *shadowMat, bool zfail = true);
 
+            // Renders every cascade of csm: computes PSSM split points
+            // between the active camera's near/far, fits a
+            // FocusedShadowCameraSetup ortho camera per cascade against the
+            // scene's shadow-caster bounds (every MeshRenderer submesh whose
+            // material has Material::getCastShadows() true), and draws
+            // those casters depth-only into csm's array texture layer for
+            // that cascade. Uses casterMaterial for any submesh that hasn't
+            // set its own MeshRenderer::setShadowCasterMaterial() override -
+            // same "caller supplies the shadow material" convention as
+            // renderShadowVolumes()/renderShadowed() already use for stencil
+            // shadows, rather than Scene owning shader/material creation.
+            // Does NOT touch the main camera's proj/view or the colour
+            // framebuffer - call this before render(), then call
+            // rs.setShadowMap(&csm) once so the main pass's shaders can
+            // sample it.
+            // Which per-cascade ortho-fit algorithm updateShadowMaps() uses.
+            // CSM_FIT_SIMPLE is the confirmed-working default; CSM_FIT_FOCUSED
+            // is kept only for comparison (see FocusedShadowCameraSetup.h -
+            // its auto-scaled bias causes a visible seam at cascade splits).
+            // Ogre-Next's Concentric fit was also tried and dropped entirely -
+            // see FocusedShadowCameraSetup.cpp's file header.
+            enum ShadowFitMode
+            {
+                CSM_FIT_SIMPLE = 0,     //   tight frustum-only AABB fit, texel-snapped, zMultiplier Z padding
+                CSM_FIT_FOCUSED         // Ogre-Next FocusedShadowCameraSetup - tightest fit, re-fit every frame
+            };
+            void updateShadowMaps(RenderSystem &rs, const Vec3 &lightDir, CascadedShadowMap &csm,
+                                   Material *casterMaterial, float aspect, float lambda = 0.95f,
+                                   ShadowFitMode fitMode = CSM_FIT_SIMPLE);
+
             // Top-level GameObjects only (each owns its own children) -
             // SceneSerializer::save() walks this to write the whole tree.
             const std::vector<GameObject *> &getRootObjects() const { return mGameObjects; }
@@ -166,7 +197,7 @@ namespace Aurora
             // ones (collectLightsRecursive + a queue-only walk) - used
             // whenever the octree isn't active, which is the common case.
             void collectAndQueueRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn, int &total);
-            void queueEntry(GameObject *go, int &drawn);
+            void queueEntry(GameObject *go, MeshRenderer *mr, const Frustum &frustum, int &drawn);
 
             // MeshBatchComponent draws are issued directly against
             // RenderSystem (instanced, not through mRenderQueue - see the
@@ -183,6 +214,11 @@ namespace Aurora
             void renderShadowedLitRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn);
             void renderDebugRecursive(GameObject *go);
             void drawOctreeRecursive(const SceneOctreeNode *node);
+
+            // Fase 3 (CSM) helpers - see updateShadowMaps().
+            void collectCasterBoundsRecursive(GameObject *go, BoundingBox &outBounds, bool &any);
+            void renderShadowCastersRecursive(GameObject *go, RenderSystem &rs, const Frustum &cascadeFrustum,
+                                               Material *genericCaster, int &drawn);
 
             static GameObject *findByNameRecursive(GameObject *go, const std::string &name);
             static GameObject *findByTagRecursive(GameObject *go, const std::string &tag);

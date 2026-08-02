@@ -47,6 +47,17 @@ void FrameBufferObject::attachDepth(const TextureBuffer& surface)
     surface.bindToFramebuffer(GL_DEPTH_ATTACHMENT);
 }
 
+void FrameBufferObject::setNoColourBuffer()
+{
+    // glDrawBuffer(GL_NONE) (singular) doesn't exist on GLES3.0/WebGL2 - only
+    // the plural glDrawBuffers array form does, so use that everywhere for a
+    // single portable path.
+    GLStateCacheManager::getSingleton().bindGLFrameBuffer(GL_FRAMEBUFFER, mFBO);
+    GLenum none = GL_NONE;
+    glDrawBuffers(1, &none);
+    glReadBuffer(GL_NONE);
+}
+
 void FrameBufferObject::attachDepthRenderBuffer(GLuint rbo)
 {
     GLStateCacheManager& cache = GLStateCacheManager::getSingleton();

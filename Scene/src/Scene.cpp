@@ -5,6 +5,10 @@
 #include "Aurora/HardwareBuffer.h"
 #include "Aurora/Light.h"
 #include "Aurora/Batch.h"
+#include "Aurora/Shadow/CascadedShadowMap.h"
+#include "Aurora/Shadow/PSSMSplitCalculator.h"
+#include "Aurora/Shadow/FocusedShadowCameraSetup.h"
+#include "Aurora/Log.h"
 #include <algorithm>
 #include <cstring>
 
@@ -176,7 +180,11 @@ namespace Aurora
                         // The octree's node-level test is coarse (loose bounds);
                         // still check the entry's own precise box before drawing.
                         if (frustum.ContainsBox(e.worldBounds))
-                            queueEntry(e.object, drawn);
+                        {
+                            MeshRenderer *mr = e.object->getComponent<MeshRenderer>();
+                            if (mr && mr->isActive() && mr->getMesh())
+                                queueEntry(e.object, mr, frustum, drawn);
+                        }
                     }
                 }
                 else
@@ -264,7 +272,7 @@ namespace Aurora
                 ++total;
                 bool visible = !go->hasBounds() || frustum.ContainsBox(go->getWorldBounds());
                 if (visible)
-                    queueEntry(go, drawn);
+                    queueEntry(go, mr, frustum, drawn);
             }
 
             for (GameObject *child : go->getChildren())
@@ -272,20 +280,43 @@ namespace Aurora
         }
 
         // Pushes go's MeshRenderer submeshes into mRenderQueue. Caller has already
-        // decided go is visible (frustum-tested, active, pending-destroy-checked).
-        void Scene::queueEntry(GameObject *go, int &drawn)
+        // decided go (as a whole - its aggregate bounds) is visible (frustum-
+        // tested, active, pending-destroy-checked); this additionally culls
+        // each submesh against its own bounds before queuing it, since a
+        // single Mesh/GameObject covering a large area (e.g. an entire
+        // imported level with one submesh per material) can have plenty of
+        // individual pieces well outside the frustum even while the whole
+        // mesh's aggregate box isn't - that per-object test alone was
+        // letting every submesh through regardless of where it actually
+        // sits.
+        // 'mr' is the caller's own already-resolved, already-validated
+        // (active, has a mesh) MeshRenderer - every call site had to fetch
+        // it anyway to decide whether to call queueEntry() at all, so
+        // re-fetching it here via another getComponent<MeshRenderer>() hash
+        // lookup would just repeat work already done this same frame for
+        // this same GameObject.
+        void Scene::queueEntry(GameObject *go, MeshRenderer *mr, const Frustum &frustum, int &drawn)
         {
-            MeshRenderer *mr = go->getComponent<MeshRenderer>();
-            if (!mr || !mr->isActive() || !mr->getMesh())
-                return;
-
             const Mat4 &world = go->getWorldTransform();
             const std::vector<SubMesh *> &subMeshes = mr->getMesh()->getSubMeshes();
+            bool anyQueued = false;
             for (size_t i = 0; i < subMeshes.size(); ++i)
             {
                 Material *mat = mr->getMaterial(i);
                 if (!mat)
                     continue;
+
+                // Skip the per-submesh test entirely for single-submesh
+                // meshes - the caller's own go-level test already covers it
+                // exactly (same box), so this would just repeat the same
+                // ContainsBox call for nothing.
+                if (subMeshes.size() > 1)
+                {
+                    BoundingBox subWorldBounds = subMeshes[i]->getBoundingBox();
+                    subWorldBounds.Transform(world);
+                    if (!frustum.ContainsBox(subWorldBounds))
+                        continue;
+                }
 
                 // A material's first pass having blending enabled is this engine's
                 // convention for "transparent" (see RenderQueue.h).
@@ -295,8 +326,9 @@ namespace Aurora
                     mRenderQueue.addTransparent(subMeshes[i], mat, world);
                 else
                     mRenderQueue.addOpaque(subMeshes[i], mat, world);
+                anyQueued = true;
             }
-            ++drawn;
+            if (anyQueued) ++drawn;
         }
 
         void Scene::renderBatchesRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum, int &drawn, int &total)
@@ -651,6 +683,182 @@ namespace Aurora
 
             return drawn;
         }
+
+        void Scene::collectCasterBoundsRecursive(GameObject *go, BoundingBox &outBounds, bool &any)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            MeshRenderer *mr = go->getComponent<MeshRenderer>();
+            if (mr && mr->isActive() && mr->getMesh() && go->hasBounds())
+            {
+                bool casts = false;
+                const std::vector<SubMesh *> &subMeshes = mr->getMesh()->getSubMeshes();
+                for (size_t i = 0; i < subMeshes.size(); ++i)
+                {
+                    Material *mat = mr->getMaterial(i);
+                    if (mat && mat->getCastShadows())
+                    {
+                        casts = true;
+                        break;
+                    }
+                }
+
+                if (casts)
+                {
+                    const BoundingBox &wb = go->getWorldBounds();
+                    if (!any)
+                    {
+                        outBounds = wb;
+                        any = true;
+                    }
+                    else
+                    {
+                        outBounds.Merge(wb);
+                    }
+                }
+            }
+
+            for (GameObject *child : go->getChildren())
+                collectCasterBoundsRecursive(child, outBounds, any);
+        }
+
+        void Scene::renderShadowCastersRecursive(GameObject *go, RenderSystem &rs, const Frustum &cascadeFrustum,
+                                                  Material *genericCaster, int &drawn)
+        {
+            if (!go->isActive() || go->isPendingDestroy())
+                return;
+
+            MeshRenderer *mr = go->getComponent<MeshRenderer>();
+            if (mr && mr->isActive() && mr->getMesh())
+            {
+                bool visible = !go->hasBounds() || cascadeFrustum.ContainsBox(go->getWorldBounds());
+                if (visible)
+                {
+                    const Mat4 &world = go->getWorldTransform();
+                    const std::vector<SubMesh *> &subMeshes = mr->getMesh()->getSubMeshes();
+                    bool multiSub = subMeshes.size() > 1;
+                    for (size_t i = 0; i < subMeshes.size(); ++i)
+                    {
+                        Material *mat = mr->getMaterial(i);
+                        if (!mat || !mat->getCastShadows())
+                            continue;
+
+                        // Same per-submesh cull as Scene::queueEntry, but here
+                        // it matters even more: this runs once per CSM cascade
+                        // (see updateShadowMaps' cascade loop below), so a
+                        // large multi-submesh mesh (e.g. an imported level with
+                        // one submesh per material) drawing every submesh into
+                        // every cascade regardless of that cascade's own,
+                        // usually much tighter sub-frustum was the single
+                        // biggest source of redundant shadow-caster geometry.
+                        if (multiSub)
+                        {
+                            BoundingBox subWorldBounds = subMeshes[i]->getBoundingBox();
+                            subWorldBounds.Transform(world);
+                            if (!cascadeFrustum.ContainsBox(subWorldBounds))
+                                continue;
+                        }
+
+                        Material *caster = mr->getShadowCasterMaterial(i);
+                        if (!caster) caster = genericCaster;
+                        if (!caster) continue;
+
+                        rs.setModel(world);
+                        rs.renderSubMesh(subMeshes[i], caster);
+                        ++drawn;
+                    }
+                }
+            }
+
+            for (GameObject *child : go->getChildren())
+                renderShadowCastersRecursive(child, rs, cascadeFrustum, genericCaster, drawn);
+        }
+
+        void Scene::updateShadowMaps(RenderSystem &rs, const Vec3 &lightDir, CascadedShadowMap &csm,
+                                     Material *casterMaterial, float aspect, float lambda,
+                                     ShadowFitMode fitMode)
+        {
+            if (!mActiveCamera)
+                return;
+
+            applyPendingRemoves();
+
+            Mat4 view = mActiveCamera->getViewMatrix();
+            Mat4 proj = mActiveCamera->getProjectionMatrix(aspect);
+            float camNear = mActiveCamera->getNearClip();
+            float camFar = mActiveCamera->getFarClip();
+
+            Frustum fullFrustum;
+            fullFrustum.build(view, proj);
+            Vec3 fullCorners[8];
+            for (int i = 0; i < 8; ++i)
+                fullCorners[i] = fullFrustum.getCorner(i);
+
+            // One caster AABB for the whole scene, reused by every cascade -
+            // FocusedShadowCameraSetup::fit() clips it against each
+            // cascade's own sub-frustum internally, same as Ogre-Next's
+            // single _calculateCurrentCastersBox() feeding every PSSM split.
+            BoundingBox casterBounds;
+            bool haveCasters = false;
+            for (GameObject *go : mGameObjects)
+                collectCasterBoundsRecursive(go, casterBounds, haveCasters);
+            if (!haveCasters)
+                casterBounds = BoundingBox(Vec3(0, 0, 0), Vec3(0, 0, 0));
+
+            int numCascades = csm.getNumCascades();
+            std::vector<float> splits;
+            PSSMSplitCalculator::computeSplitPoints(numCascades, camNear, camFar, lambda, splits);
+            csm.setSplitDepths(splits.data(), static_cast<int>(splits.size()));
+
+            for (int cascade = 0; cascade < numCascades; ++cascade)
+            {
+                float t0 = (splits[cascade] - camNear) / (camFar - camNear);
+                float t1 = (splits[cascade + 1] - camNear) / (camFar - camNear);
+
+                Vec3 subCorners[8];
+                for (int i = 0; i < 4; ++i)
+                {
+                    subCorners[i]     = fullCorners[i] + (fullCorners[i + 4] - fullCorners[i]) * t0;
+                    subCorners[i + 4] = fullCorners[i] + (fullCorners[i + 4] - fullCorners[i]) * t1;
+                }
+
+                // See Scene::ShadowFitMode (Scene.h) - CSM_FIT_FOCUSED is
+                // kept only for comparison against the confirmed-working
+                // CSM_FIT_SIMPLE default.
+                CascadeFitResult fit;
+                switch (fitMode)
+                {
+                    case CSM_FIT_FOCUSED:
+                        fit = FocusedShadowCameraSetup::fit(
+                            lightDir, subCorners, casterBounds, csm.getResolution(), splits[cascade + 1]);
+                        break;
+                    case CSM_FIT_SIMPLE:
+                    default:
+                        fit = FocusedShadowCameraSetup::fitSimple(lightDir, subCorners, csm.getResolution());
+                        break;
+                }
+
+                csm.beginCascade(rs, cascade, fit);
+
+                rs.setColorWriteEnabled(false);
+                rs.setDepthWrite(true);
+                rs.setDepthCheck(true);
+
+                Frustum cascadeFrustum;
+                cascadeFrustum.build(fit.viewMatrix, fit.projMatrix);
+
+                int drawn = 0;
+                for (GameObject *go : mGameObjects)
+                    renderShadowCastersRecursive(go, rs, cascadeFrustum, casterMaterial, drawn);
+                (void)drawn;
+
+                csm.endCascade(rs);
+            }
+
+            rs.setColorWriteEnabled(true);
+        }
+
         void Scene::renderDebug(float aspect)
         {
             if (!mDebugBatch || !mActiveCamera)

@@ -36,6 +36,12 @@ static GLenum pixelFormatToGL(PixelFormat pf, GLenum& format, GLenum& type, int&
             format = GL_RED; type = GL_FLOAT; channels = 1; return GL_R16F;
         case PF_RGBA16F:
             format = GL_RGBA; type = GL_FLOAT; channels = 4; return GL_RGBA16F;
+        case PF_R16UI:
+            format = GL_RED_INTEGER; type = GL_UNSIGNED_SHORT; channels = 1; return GL_R16UI;
+        case PF_R32UI:
+            format = GL_RED_INTEGER; type = GL_UNSIGNED_INT; channels = 1; return GL_R32UI;
+        case PF_RGBA32F:
+            format = GL_RGBA; type = GL_FLOAT; channels = 4; return GL_RGBA32F;
         default:
             format = GL_RGBA; type = GL_UNSIGNED_BYTE; channels = 4; return GL_RGBA;
     }
@@ -121,6 +127,7 @@ bool Texture::loadFromFile(const std::string& name)
         Log::error("Texture::loadFromFile: could not read '%s'", name.c_str());
         return false;
     }
+    stbi_set_flip_vertically_on_load(true);
 
     int w, h, channelsInFile;
     unsigned char* pixels = stbi_load_from_memory(fileData.data(), static_cast<int>(fileData.size()),
@@ -162,6 +169,120 @@ bool Texture::createDepthBuffer(int width, int height, PixelFormat depthFormat)
     glBindTexture(GL_TEXTURE_2D, 0);
 
     return true;
+}
+
+bool Texture::createDepthArrayBuffer(int width, int height, int layers, PixelFormat depthFormat)
+{
+    if (mType != TEX_TYPE_2D_ARRAY)
+    {
+        Log::error("Texture::createDepthArrayBuffer: '%s' was not created as TEX_TYPE_2D_ARRAY", mName.c_str());
+        return false;
+    }
+
+    mWidth = width;
+    mHeight = height;
+    mDepth = layers;
+    mFormat = depthFormat;
+
+    GLenum glFormat, glType;
+    int channels;
+    GLenum internal = pixelFormatToGL(depthFormat, glFormat, glType, channels);
+
+    if (!mTexture)
+        glGenTextures(1, &mTexture);
+
+    glBindTexture(GL_TEXTURE_2D_ARRAY, mTexture);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, internal, width, height, layers, 0, GL_DEPTH_COMPONENT, glType, nullptr);
+    // LINEAR (not a hardware compare sampler): shadow_csm.glsl does its own
+    // manual multi-tap PCF (see Aurora_SampleCascadeLayer), fetching raw
+    // depth via a plain sampler2DArray and comparing with step() itself,
+    // rather than relying on sampler2DArrayShadow's GL_COMPARE_REF_TO_TEXTURE
+    // mode - more predictable across GL3.3/GLES3.0/WebGL2 than trusting
+    // every driver's shadow-array sampler path. LINEAR filtering still
+    // applies (each tap reads a bilinearly-interpolated raw depth instead
+    // of a single texel), which softens the per-tap value before the 5x5
+    // grid of taps averages them - cheap sub-texel smoothing on top of the
+    // PCF kernel, standard practice for manual (non-hardware-compare) PCF.
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+
+    return true;
+}
+
+bool Texture::createArrayBuffer(int width, int height, int layers, PixelFormat format)
+{
+    if (mType != TEX_TYPE_2D_ARRAY)
+    {
+        Log::error("Texture::createArrayBuffer: '%s' was not created as TEX_TYPE_2D_ARRAY", mName.c_str());
+        return false;
+    }
+
+    mWidth = width;
+    mHeight = height;
+    mDepth = layers;
+    mFormat = format;
+
+    GLenum glFormat, glType;
+    int channels;
+    GLenum internal = pixelFormatToGL(format, glFormat, glType, channels);
+
+    GLint minFilter, magFilter;
+    glFilterFromTextureFilter(mFilter, minFilter, magFilter);
+    GLint wrap = glWrapFromAddressMode(mAddressMode);
+
+    if (!mTexture)
+        glGenTextures(1, &mTexture);
+
+    glBindTexture(GL_TEXTURE_2D_ARRAY, mTexture);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, internal, width, height, layers, 0, glFormat, glType, nullptr);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, minFilter);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, magFilter);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, wrap);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+
+    return true;
+}
+
+bool Texture::createDataBuffer2D(int width, int height, PixelFormat format)
+{
+    mWidth = width;
+    mHeight = height;
+    mFormat = format;
+
+    GLenum glFormat, glType;
+    int channels;
+    GLenum internal = pixelFormatToGL(format, glFormat, glType, channels);
+
+    if (!mTexture)
+        glGenTextures(1, &mTexture);
+
+    glBindTexture(mType, mTexture);
+    glTexImage2D(mType, 0, internal, width, height, 0, glFormat, glType, nullptr);
+    // Integer/data textures must never be filtered or mipmapped - GL rejects
+    // LINEAR sampling on integer internal formats, and mips make no sense
+    // for an index/data lookup table.
+    glTexParameteri(mType, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(mType, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(mType, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(mType, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(mType, 0);
+
+    return true;
+}
+
+void Texture::updateDataBuffer2D(int x, int y, int width, int height, const void* data)
+{
+    GLenum glFormat, glType;
+    int channels;
+    pixelFormatToGL(mFormat, glFormat, glType, channels);
+
+    glBindTexture(mType, mTexture);
+    glTexSubImage2D(mType, 0, x, y, width, height, glFormat, glType, data);
+    glBindTexture(mType, 0);
 }
 
 void Texture::bind(unsigned int unit) const

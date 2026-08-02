@@ -43,10 +43,24 @@ public:
     Material* getLitMaterial(size_t subMeshIndex) const;
     void setLitMaterial(Material* mat);
 
+    // Third, optional material per submesh - the depth-only shader used
+    // when this submesh is drawn into a CascadedShadowMap cascade (see
+    // Scene::updateShadowMaps()). Null (the default) means "use whichever
+    // generic caster material the Scene was configured with" - only set
+    // this explicitly for submeshes that need something non-generic in the
+    // caster pass too, e.g. alpha-tested foliage sampling its colour
+    // texture and discarding instead of writing a solid depth quad.
+    // Submeshes whose getMaterial()'s Material::getCastShadows() is false
+    // never get walked into the caster pass regardless of this.
+    void setShadowCasterMaterial(size_t subMeshIndex, Material* mat);
+    Material* getShadowCasterMaterial(size_t subMeshIndex) const;
+    void setShadowCasterMaterial(Material* mat);
+
 private:
     Mesh* mMesh = nullptr;
     std::vector<Material*> mMaterials;
     std::vector<Material*> mLitMaterials;
+    std::vector<Material*> mShadowCasterMaterials;
 };
 
 } // namespace Scene

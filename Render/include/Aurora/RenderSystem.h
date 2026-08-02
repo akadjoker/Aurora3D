@@ -31,6 +31,7 @@ class Viewport;
 class Light;
 class RenderPipeline;
 class RenderQueue;
+class CascadedShadowMap;
 
 class RenderSystem
 {
@@ -132,6 +133,18 @@ public:
 
     const std::vector<Light*>& getLights() const { return mLights; }
 
+    // Cascaded shadow map read by any material's shader declaring the
+    // uCsm* uniforms (see assets/shaders/shadow_csm.glsl) - both
+    // ForwardPipeline and DeferredPipeline draws see the same one, matching
+    // every frame's Scene::updateShadowMaps() call. Non-owning: the caller
+    // (a demo, or later Scene) keeps creating/destroying it, same
+    // convention as lights. Uniforms are uploaded automatically alongside
+    // uProj/uView (see uploadCameraUniforms()) - a shader that doesn't
+    // declare them pays nothing beyond the failed getUniformLocation()
+    // lookups already happening for uModel/uProj/uView.
+    void setShadowMap(CascadedShadowMap* csm) { mShadowMap = csm; }
+    CascadedShadowMap* getShadowMap() const { return mShadowMap; }
+
     // Pipeline is a swappable strategy (forward/deferred/...); RenderSystem
     // owns whatever is set here and defaults to ForwardPipeline.
     void setRenderPipeline(RenderPipeline* pipeline);
@@ -178,6 +191,16 @@ private:
 
     Mat4 mProjection, mView, mModel;
     Mat4 mTextureViewProj;
+    // mView's translation column, as a real world-space position (i.e.
+    // mView.inverted().getTrans()) - cached in setView() instead of
+    // recomputed by applyPass() on every single draw call. A full 4x4
+    // general inverse is real, measurable CPU cost (dozens of
+    // multiply-adds) for a value that only changes once per setView() call
+    // (once per frame for the main camera, once per CSM cascade for the
+    // shadow passes) - paying it per-draw-call scales the cost with draw
+    // call count for no reason, which is exactly backwards from what you'd
+    // want when draw call count is already a real bottleneck.
+    Vec3 mCameraWorldPosition;
     float mTime = 0.0f;
     LinkedProgram* mBoundProgram;
     float mClearDepth = 1.0f;
@@ -199,6 +222,7 @@ private:
     std::vector<HardwareOcclusionQuery*> mOcclusionQueries;
     std::vector<Light*> mLights;
     RenderPipeline* mPipeline;
+    CascadedShadowMap* mShadowMap = nullptr;
 
     void renderSubMeshWithPass(SubMesh* subMesh, Pass* pass);
     void renderSubMeshInstancedWithPass(SubMesh* subMesh, Pass* pass, HardwareVertexBuffer* instanceBuffer, size_t instanceCount);

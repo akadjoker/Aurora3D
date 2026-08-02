@@ -8,7 +8,10 @@ namespace Aurora
 
 void TextureBuffer::bindToFramebuffer(GLenum attachment) const
 {
-    glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, mFaceTarget, mTextureID, mLevel);
+    if (mLayer >= 0)
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, attachment, mTextureID, mLevel, mLayer);
+    else
+        glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, mFaceTarget, mTextureID, mLevel);
 }
 
 } // namespace Aurora

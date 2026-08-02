@@ -11,7 +11,8 @@ namespace Aurora
 enum TextureType
 {
     TEX_TYPE_2D = GL_TEXTURE_2D,
-    TEX_TYPE_CUBE = GL_TEXTURE_CUBE_MAP
+    TEX_TYPE_CUBE = GL_TEXTURE_CUBE_MAP,
+    TEX_TYPE_2D_ARRAY = GL_TEXTURE_2D_ARRAY
 };
 
 enum PixelFormat
@@ -25,7 +26,14 @@ enum PixelFormat
     PF_DEPTH24,
     PF_DEPTH32,
     PF_R16F,
-    PF_RGBA16F
+    PF_RGBA16F,
+    // Integer/float formats for GPU-side data buffers (cluster light lists,
+    // light data) - sampled with texelFetch, never filtered. Core in
+    // GL3.3/GLES3.0/WebGL2, unlike GL_TEXTURE_BUFFER which none of the
+    // mobile/web targets support.
+    PF_R16UI,
+    PF_R32UI,
+    PF_RGBA32F
 };
 
 
@@ -64,6 +72,31 @@ public:
     bool loadFromFile(const std::string& name);
 
     bool createDepthBuffer(int width, int height, PixelFormat depthFormat);
+
+    // Depth texture array (GL_TEXTURE_2D_ARRAY) for cascaded shadow maps: one
+    // layer per cascade, attached individually via TextureBuffer's layer
+    // constructor + glFramebufferTextureLayer. Sampled in GLSL as a plain
+    // sampler2DArray (NEAREST, no GL_TEXTURE_COMPARE_MODE) - shadow_csm.glsl
+    // does its own manual multi-tap PCF compare rather than relying on
+    // sampler2DArrayShadow's hardware compare path. Clamps to edge
+    // (GL_CLAMP_TO_BORDER with a custom border colour isn't available on
+    // GLES3.0/WebGL2, so the last cascade must be sized to always cover the
+    // camera's far plane instead of relying on a white border). Requires
+    // mType == TEX_TYPE_2D_ARRAY.
+    bool createDepthArrayBuffer(int width, int height, int layers, PixelFormat depthFormat);
+
+    // Generic colour GL_TEXTURE_2D_ARRAY (e.g. smoke-testing layered FBO
+    // attachment, or any future per-layer colour data). Uses this Texture's
+    // mFilter/mAddressMode like loadFromMemory(). Requires mType ==
+    // TEX_TYPE_2D_ARRAY.
+    bool createArrayBuffer(int width, int height, int layers, PixelFormat format);
+
+    // Generic 2D data buffer sampled via texelFetch (no filtering, no mips) -
+    // used to carry cluster light-index and light-data arrays on targets
+    // without GL_TEXTURE_BUFFER (WebGL2/GLES3.0). Call updateDataBuffer2D()
+    // to upload/re-upload a sub-region after the initial allocation.
+    bool createDataBuffer2D(int width, int height, PixelFormat format);
+    void updateDataBuffer2D(int x, int y, int width, int height, const void* data);
 
     // Release the GL texture through the state cache. Called by the owner while
     // the GL context is alive; the destructor never touches GL.
