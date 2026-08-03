@@ -83,6 +83,7 @@ FileListView::FileListView(Environment* env, Element* parent, int id, const IntR
     , mLastClickTime(0)
     , mLastClickIndex(-1)
 {
+    setType(ElementType::FileListView);
     recalcLayout();
 }
 
@@ -417,7 +418,7 @@ void FileListView::drawList(Skin* skin, BatchRenderer* batch)
         else
             drawFileIcon(batch, static_cast<float>(iconX), static_cast<float>(itemY) + 2.f, iconSize);
 
-        font->drawText(batch, mEntries[i].name, textX, itemY + 2, 16, sel ? highlightText : normalText);
+        font->drawText(batch, mEntries[i].name, textX, itemY + 2, kDefaultFontSize, sel ? highlightText : normalText);
     }
 }
 
@@ -445,7 +446,7 @@ void FileListView::drawDetails(Skin* skin, BatchRenderer* batch)
         std::string text = label;
         if (mSortColumn == col)
             text += mSortAscending ? " ^" : " v";
-        font->drawText(batch, text, hx, headerY + 2, 16, headerText);
+        font->drawText(batch, text, hx, headerY + 2, kDefaultFontSize, headerText);
         hx += w;
     };
     drawHeaderLabel("Name", nameColW, SortColumn::Name);
@@ -486,16 +487,16 @@ void FileListView::drawDetails(Skin* skin, BatchRenderer* batch)
             drawFolderIcon(batch, static_cast<float>(nx), static_cast<float>(itemY) + 2.f, iconSize);
         else
             drawFileIcon(batch, static_cast<float>(nx), static_cast<float>(itemY) + 2.f, iconSize);
-        font->drawText(batch, mEntries[i].name, nx + mItemHeight, itemY + 2, 16, tcol);
+        font->drawText(batch, mEntries[i].name, nx + mItemHeight, itemY + 2, kDefaultFontSize, tcol);
 
         if (!mEntries[i].isDirectory)
         {
             int sx = clip.x + nameColW + 4;
-            font->drawText(batch, formatSize(mEntries[i].size), sx, itemY + 2, 16, tcol);
+            font->drawText(batch, formatSize(mEntries[i].size), sx, itemY + 2, kDefaultFontSize, tcol);
         }
 
         int mx = clip.x + nameColW + sizeColW + 4;
-        font->drawText(batch, formatTime(mEntries[i].modifiedTime), mx, itemY + 2, 16, tcol);
+        font->drawText(batch, formatTime(mEntries[i].modifiedTime), mx, itemY + 2, kDefaultFontSize, tcol);
     }
 }
 
@@ -541,19 +542,19 @@ void FileListView::drawIcons(Skin* skin, BatchRenderer* batch)
             drawFileIcon(batch, iconX, iconY, iconSize);
 
         std::string line1, line2;
-        wrapIconLabel(font, batch, mEntries[i].name, mIconCellW - 6, 16, line1, line2);
+        wrapIconLabel(font, batch, mEntries[i].name, mIconCellW - 6, kDefaultFontSize, line1, line2);
 
         Color tcol = sel ? highlightText : normalText;
         int lineH = font->getLineHeight(16);
         int ty = cellY + static_cast<int>(iconSize) + 10;
 
-        int w1 = font->getTextWidth(batch, line1, 16);
-        font->drawText(batch, line1, cellX + Max(0, (mIconCellW - w1) / 2), ty, 16, tcol);
+        int w1 = font->getTextWidth(batch, line1, kDefaultFontSize);
+        font->drawText(batch, line1, cellX + Max(0, (mIconCellW - w1) / 2), ty, kDefaultFontSize, tcol);
 
         if (!line2.empty())
         {
-            int w2 = font->getTextWidth(batch, line2, 16);
-            font->drawText(batch, line2, cellX + Max(0, (mIconCellW - w2) / 2), ty + lineH, 16, tcol);
+            int w2 = font->getTextWidth(batch, line2, kDefaultFontSize);
+            font->drawText(batch, line2, cellX + Max(0, (mIconCellW - w2) / 2), ty + lineH, kDefaultFontSize, tcol);
         }
     }
 }

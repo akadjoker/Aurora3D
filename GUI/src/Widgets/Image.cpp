@@ -14,6 +14,7 @@ Image::Image(Environment* env, Element* parent, int id, const IntRect& rect)
     , mTexHeight(0)
     , mKeepAspect(true)
 {
+    setType(ElementType::Image);
 }
 
 void Image::setTexture(unsigned int textureId, int texWidth, int texHeight)

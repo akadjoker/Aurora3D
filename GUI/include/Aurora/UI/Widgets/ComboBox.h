@@ -20,6 +20,12 @@ public:
     virtual void draw() override;
     virtual bool onEvent(const Event& event) override;
 
+    // Re-lays-out the dropdown button to fit the new size - overridden
+    // because a container like PropertyGrid resizes this widget after
+    // creating it, and the button's position otherwise stays stuck at
+    // wherever the construction-time width put it.
+    virtual void setRelativeRect(const IntRect& rect) override;
+
     int addItem(const std::string& text);
     void removeItem(int index);
     void clear();
@@ -34,6 +40,9 @@ public:
     void setMaxSelectionRows(int rows) { mMaxSelectionRows = rows; }
     int getMaxSelectionRows() const { return mMaxSelectionRows; }
 
+    void setTextAlign(TextAlign align) { mTextAlign = align; }
+    TextAlign getTextAlign() const { return mTextAlign; }
+
     bool isOpen() const { return mListBox != nullptr; }
     void openCloseMenu();
 
@@ -43,6 +52,7 @@ private:
     void updateSelectedText();
     void sendSelectionChanged();
     void closeMenu();
+    void layoutListButton();
 
     std::vector<std::string> mItems;
     int mSelected;
@@ -50,17 +60,9 @@ private:
     Button* mListButton;
     ListBox* mListBox;
 
-    // True only while openCloseMenu() is inside its own
-    // mEnvironment->setFocus(mListBox) call. Focusing the new listbox
-    // fires ElementFocusLost on whatever had focus before (the dropdown
-    // button, or this ComboBox) - that event bubbles back into
-    // onEvent(ElementFocusLost) below, which would otherwise see mListBox
-    // already set and immediately closeMenu() it (deleting the very object
-    // setFocus() is about to finish focusing - a use-after-free). This
-    // guard is the difference between "focus left because we just opened
-    // the dropdown" (ignore) and "focus left because the user clicked/
-    // tabbed away" (really close it).
     bool mOpening = false;
+
+    TextAlign mTextAlign = TextAlign::Left;
 };
 
 } // namespace UI

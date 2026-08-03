@@ -11,6 +11,7 @@ namespace UI
 StaticText::StaticText(Environment* env, Element* parent, int id, const IntRect& rect)
     : Element(env, parent, id, rect)
 {
+    setType(ElementType::StaticText);
 }
 
 void StaticText::draw()
@@ -32,10 +33,9 @@ void StaticText::draw()
                                    : skin->getColor(DefaultColor::GrayText);
 
         Font* font = skin->getFont();
-        font->drawText(batch, mText,
-                       rectLeft(mAbsoluteRect) + 2,
-                       rectTop(mAbsoluteRect) + 2,
-                       16, textColor);
+        int textWidth = font->getTextWidth(batch, mText, kDefaultFontSize);
+        int textX = alignTextX(rectLeft(mAbsoluteRect) + 2, mAbsoluteRect.width - 4, textWidth, mTextAlign);
+        font->drawText(batch, mText, textX, rectTop(mAbsoluteRect) + 2, kDefaultFontSize, textColor);
     }
 
     Element::draw();

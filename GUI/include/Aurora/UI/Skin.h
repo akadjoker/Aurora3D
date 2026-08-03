@@ -114,7 +114,8 @@ enum class SkinType
 {
     Classic,
     Metallic,
-    Burning
+    Burning,
+    Dark, // Flat, VSCode Dark+ inspired palette.
 };
 
 class Skin

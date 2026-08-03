@@ -13,6 +13,7 @@ Toolbar::Toolbar(Environment* env, Element* parent, int id)
     : Element(env, parent, id, IntRect(0, 0, 100, 30))
     , mButtonX(5)
 {
+    setType(ElementType::Toolbar);
     Skin* skin = mEnvironment->getSkin();
     int height = skin ? skin->getSize(DefaultSize::MenuHeight) : 30;
 
@@ -22,14 +23,14 @@ Toolbar::Toolbar(Environment* env, Element* parent, int id)
     {
         parentWidth = mParent->getAbsoluteRect().width;
 
-        // Stack below any other Toolbar already docked to this parent.
+        // Stack below any other Toolbar, and below the menu bar, already
+        // docked to this parent - the menu bar sits above the toolbar row.
         for (Element* sibling : mParent->getChildren())
         {
             if (sibling == this)
                 continue;
-            Toolbar* other = dynamic_cast<Toolbar*>(sibling);
-            if (other)
-                y = Max(y, rectBottom(other->getRelativeRect()));
+            if (sibling->getType() == ElementType::Toolbar || sibling->getType() == ElementType::Menu)
+                y = Max(y, rectBottom(sibling->getRelativeRect()));
         }
     }
 
@@ -46,7 +47,7 @@ Button* Toolbar::addButton(int id, const std::string& text, bool pushButton)
 
     if (!text.empty() && skin && batch)
     {
-        int textW = skin->getFont()->getTextWidth(batch, text, 16);
+        int textW = skin->getFont()->getTextWidth(batch, text, kDefaultFontSize);
         width = Max(width, textW + 12);
     }
 

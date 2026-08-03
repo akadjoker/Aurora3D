@@ -24,6 +24,7 @@ Tab::Tab(Environment* env, Element* parent, int id, const IntRect& rect)
     : Element(env, parent, id, rect)
     , mClosable(false)
 {
+    setType(ElementType::Tab);
 }
 
 void Tab::draw()
@@ -48,6 +49,7 @@ TabControl::TabControl(Environment* env, Element* parent, int id, const IntRect&
     , mTabHeight(24)
     , mHoveredClose(-1)
 {
+    setType(ElementType::TabControl);
     Skin* skin = mEnvironment->getSkin();
     if (skin)
         mTabHeight = skin->getSize(DefaultSize::ButtonHeight) + 2;
@@ -318,6 +320,14 @@ void TabControl::draw()
                                  static_cast<float>(closeX + kCloseBoxSize), static_cast<float>(closeY + kCloseBoxSize), 2.f);
             batch->DrawThickLine(static_cast<float>(closeX), static_cast<float>(closeY + kCloseBoxSize),
                                  static_cast<float>(closeX + kCloseBoxSize), static_cast<float>(closeY), 2.f);
+        }
+
+        if (active)
+        {
+            // Accent underline marking the selected tab (VSCode/Chrome
+            // style), instead of relying only on the pressed-pane look.
+            IntRect underline(pos, rectBottom(headerRect) - 2, w, 2);
+            skin->draw2DRectangle(skin->getColor(DefaultColor::ActiveBorder), underline, &mAbsoluteClippingRect);
         }
 
         pos += w;

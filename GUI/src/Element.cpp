@@ -15,10 +15,19 @@ Element::Element(Environment* env, Element* parent, int id, const IntRect& rect)
     , mAbsoluteRect(rect)
     , mAbsoluteClippingRect(rect)
     , mId(id)
+    , mType(ElementType::Generic)
     , mVisible(true)
     , mEnabled(true)
     , mSubElement(false)
     , mNotClipped(false)
+    , mAnchorLeft(false)
+    , mAnchorTop(false)
+    , mAnchorRight(false)
+    , mAnchorBottom(false)
+    , mAnchorMarginLeft(0)
+    , mAnchorMarginTop(0)
+    , mAnchorMarginRight(0)
+    , mAnchorMarginBottom(0)
 {
     if (mParent)
         mParent->addChild(this);
@@ -73,10 +82,65 @@ void Element::removeAllChildren()
     }
 }
 
+void Element::update(float dt)
+{
+    for (Element* child : mChildren)
+        child->update(dt);
+}
+
 void Element::setRelativeRect(const IntRect& rect)
 {
     mRelativeRect = rect;
     updateAbsolutePosition();
+
+    for (Element* child : mChildren)
+        child->reflowAnchors(mRelativeRect.width, mRelativeRect.height);
+}
+
+void Element::setAnchors(bool left, bool top, bool right, bool bottom)
+{
+    mAnchorLeft = left;
+    mAnchorTop = top;
+    mAnchorRight = right;
+    mAnchorBottom = bottom;
+
+    int parentWidth = mParent ? mParent->getRelativeRect().width : mRelativeRect.width;
+    int parentHeight = mParent ? mParent->getRelativeRect().height : mRelativeRect.height;
+
+    mAnchorMarginLeft = mRelativeRect.x;
+    mAnchorMarginTop = mRelativeRect.y;
+    mAnchorMarginRight = parentWidth - rectRight(mRelativeRect);
+    mAnchorMarginBottom = parentHeight - rectBottom(mRelativeRect);
+}
+
+void Element::reflowAnchors(int parentWidth, int parentHeight)
+{
+    if (!hasAnchors())
+        return;
+
+    IntRect r = mRelativeRect;
+
+    if (mAnchorLeft && mAnchorRight)
+    {
+        r.x = mAnchorMarginLeft;
+        r.width = Max(0, parentWidth - mAnchorMarginLeft - mAnchorMarginRight);
+    }
+    else if (mAnchorRight)
+        r.x = parentWidth - mAnchorMarginRight - r.width;
+    else if (mAnchorLeft)
+        r.x = mAnchorMarginLeft;
+
+    if (mAnchorTop && mAnchorBottom)
+    {
+        r.y = mAnchorMarginTop;
+        r.height = Max(0, parentHeight - mAnchorMarginTop - mAnchorMarginBottom);
+    }
+    else if (mAnchorBottom)
+        r.y = parentHeight - mAnchorMarginBottom - r.height;
+    else if (mAnchorTop)
+        r.y = mAnchorMarginTop;
+
+    setRelativeRect(r); // cascades into any of this element's own anchored children
 }
 
 void Element::updateAbsolutePosition()
@@ -93,12 +157,9 @@ void Element::updateAbsolutePosition()
         parentClip = mParent->mAbsoluteClippingRect;
         hasParentClip = true;
     }
-    else
-    {
-        // Root element: clip to screen (will be set by Environment).
-        parentClip = mAbsoluteClippingRect;
-        hasParentClip = true;
-    }
+    // Root element (mParent == nullptr): nothing to clip against, so
+    // hasParentClip stays false and the branch below just sets the clip to
+    // its own rect - see that branch for why this matters.
 
     setRect(mAbsoluteRect,
             parentAbsX + mRelativeRect.x,
@@ -106,17 +167,20 @@ void Element::updateAbsolutePosition()
             mRelativeRect.width,
             mRelativeRect.height);
 
-    if (mNotClipped)
+    if (mNotClipped || !hasParentClip)
     {
+        // For the root specifically: this used to intersect mAbsoluteRect
+        // against parentClip = mAbsoluteClippingRect - i.e. its own PRE-
+        // UPDATE clipping rect - so the clip could only ever shrink or
+        // stay the same across resizes, never grow back, since it was
+        // always intersected against whatever it happened to be at
+        // construction time. Root has no real parent to clip against, so
+        // its clip is just its own (freshly computed) rect, full stop.
         mAbsoluteClippingRect = mAbsoluteRect;
-    }
-    else if (hasParentClip)
-    {
-        clipRects(mAbsoluteRect, parentClip, mAbsoluteClippingRect);
     }
     else
     {
-        mAbsoluteClippingRect = mAbsoluteRect;
+        clipRects(mAbsoluteRect, parentClip, mAbsoluteClippingRect);
     }
 
     for (Element* child : mChildren)

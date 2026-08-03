@@ -117,6 +117,7 @@ FileOpenDialog::FileOpenDialog(Environment* env, Element* parent, int id, const 
     , mPreviewImage(nullptr)
     , mPreviewTexture(nullptr)
 {
+    setType(ElementType::FileOpenDialog);
     setResizable(true);
 
     IntRect placeholder(0, 0, 10, 10);

@@ -47,13 +47,17 @@ public:
     // Release the atlas texture.
     void release();
 
-    // Draw text at integer pixel coordinates. Supports UTF-8.
+    // Draw text at integer pixel coordinates. Supports UTF-8. 'scale' scales
+    // the baked-atlas glyph quads at draw time (e.g. requestedSize/mSizePixels)
+    // - there's only ever one atlas, baked at mSizePixels, so anything other
+    // than 1.0 here is genuinely resized text, not a re-rasterization.
     void drawText(BatchRenderer* batch, const std::string& text,
-                    int x, int y, const Color& color) const;
+                    int x, int y, const Color& color, float scale = 1.0f) const;
 
-    // Measure text width in pixels. Supports UTF-8.
-    int getTextWidth(BatchRenderer* batch, const std::string& text) const;
-    int getLineHeight() const { return static_cast<int>(mSizePixels * 1.2f); }
+    // Measure text width in pixels, at the same 'scale' passed to drawText().
+    // Supports UTF-8.
+    int getTextWidth(BatchRenderer* batch, const std::string& text, float scale = 1.0f) const;
+    int getLineHeight(float scale = 1.0f) const { return static_cast<int>(mSizePixels * 1.2f * scale); }
     int getAscent() const { return mAscent; }
 
     GLuint getAtlasHandle() const { return mAtlasHandle; }

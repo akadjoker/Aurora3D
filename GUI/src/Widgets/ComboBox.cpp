@@ -18,13 +18,28 @@ ComboBox::ComboBox(Environment* env, Element* parent, int id, const IntRect& rec
     , mListButton(nullptr)
     , mListBox(nullptr)
 {
+    setType(ElementType::ComboBox);
     int btnWidth = mRelativeRect.height;
-    IntRect buttonRect(mRelativeRect.width - btnWidth, 0, btnWidth, mRelativeRect.height);
-    mListButton = mEnvironment->addButton(buttonRect, this, ListButtonId, "v");
+    mListButton = mEnvironment->addButton(IntRect(0, 0, btnWidth, mRelativeRect.height), this, ListButtonId, "v");
     if (mListButton)
         mListButton->setSubElement(true);
 
+    layoutListButton();
     updateAbsolutePosition();
+}
+
+void ComboBox::setRelativeRect(const IntRect& rect)
+{
+    Element::setRelativeRect(rect);
+    layoutListButton();
+}
+
+void ComboBox::layoutListButton()
+{
+    if (!mListButton)
+        return;
+    int btnWidth = mRelativeRect.height;
+    mListButton->setRelativeRect(IntRect(mRelativeRect.width - btnWidth, 0, btnWidth, mRelativeRect.height));
 }
 
 int ComboBox::addItem(const std::string& text)
@@ -100,6 +115,14 @@ void ComboBox::openCloseMenu()
     mListBox = mEnvironment->addListBox(listRect, this, -1, true);
     if (!mListBox)
         return;
+
+    // The dropdown is a CHILD of this ComboBox (so it moves/clips with it),
+    // not a root-level element - drawing on top of everything else needs
+    // this ComboBox itself raised above whatever sibling widgets share its
+    // parent (e.g. other buttons in the same Window added after it), or
+    // the whole subtree - dropdown included - draws underneath them.
+    if (mParent)
+        mParent->bringToFront(this);
 
     mListBox->setNotClipped(true);
     mListBox->setSubElement(true);
@@ -273,11 +296,14 @@ void ComboBox::draw()
                                   : skin->getColor(DefaultColor::ButtonText);
         Font* font = skin->getFont();
         int textY = rectTop(mAbsoluteRect) +
-                    (mAbsoluteRect.height - font->getLineHeight(16)) / 2;
-        int textX = rectLeft(mAbsoluteRect) + 4;
-        int maxTextWidth = mAbsoluteRect.width - mAbsoluteRect.height - 8;
-        (void)maxTextWidth; // clipping handled by drawText currently
-        font->drawText(batch, mItems[mSelected], textX, textY, 16, textColor);
+                    (mAbsoluteRect.height - font->getLineHeight(kDefaultFontSize)) / 2;
+        // Leaves room for the dropdown button (mAbsoluteRect.height wide) on
+        // the right regardless of alignment, so Right/Center never draw
+        // under it.
+        int usableWidth = mAbsoluteRect.width - mAbsoluteRect.height - 4;
+        int textWidth = font->getTextWidth(batch, mItems[mSelected], kDefaultFontSize);
+        int textX = alignTextX(rectLeft(mAbsoluteRect) + 4, usableWidth, textWidth, mTextAlign);
+        font->drawText(batch, mItems[mSelected], textX, textY, kDefaultFontSize, textColor);
     }
 
     // Draw children: the dropdown arrow button and open listbox.

@@ -279,7 +279,7 @@ bool BitmapFont::decodeUTF8(const char*& text, int& codepoint)
 }
 
 void BitmapFont::drawText(BatchRenderer* batch, const std::string& text,
-                          int x, int y, const Color& color) const
+                          int x, int y, const Color& color, float scale) const
 {
     if (!batch || !mAtlasHandle || text.empty())
         return;
@@ -287,8 +287,12 @@ void BitmapFont::drawText(BatchRenderer* batch, const std::string& text,
     batch->SetColor((unsigned char)color.r, (unsigned char)color.g,
                     (unsigned char)color.b, (unsigned char)color.a);
 
-    float posX = static_cast<float>(x);
-    float posY = static_cast<float>(y + mAscent); // baseline
+    // Laid out in local (unscaled, atlas-native) space starting at the
+    // origin, then each glyph quad is scaled about (x, y) at draw time -
+    // there's one atlas baked at mSizePixels, so any other requested size
+    // is this same set of glyphs drawn bigger/smaller, not re-rasterized.
+    float posX = 0.0f;
+    float posY = static_cast<float>(mAscent); // baseline, local space
 
     const char* c = text.c_str();
     int codepoint;
@@ -296,7 +300,7 @@ void BitmapFont::drawText(BatchRenderer* batch, const std::string& text,
     {
         if (codepoint == '\n')
         {
-            posX = static_cast<float>(x);
+            posX = 0.0f;
             posY += getLineHeight();
             continue;
         }
@@ -322,19 +326,19 @@ void BitmapFont::drawText(BatchRenderer* batch, const std::string& text,
         if (q.x0 == q.x1 || q.y0 == q.y1)
             continue;
 
- 
-        batch->DrawTexture(mAtlasHandle, q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0,
+        batch->DrawTexture(mAtlasHandle,
+                           static_cast<float>(x) + q.x0 * scale, static_cast<float>(y) + q.y0 * scale,
+                           (q.x1 - q.x0) * scale, (q.y1 - q.y0) * scale,
                            q.s0, q.t0, q.s1 - q.s0, q.t1 - q.t0);
     }
 }
 
-int BitmapFont::getTextWidth(BatchRenderer* batch, const std::string& text) const
+int BitmapFont::getTextWidth(BatchRenderer* batch, const std::string& text, float scale) const
 {
     (void)batch;
     if (mPackedChars.empty())
         return 0;
 
-    float width = 0.0f;
     float lineWidth = 0.0f;
     float maxLineWidth = 0.0f;
 
@@ -360,7 +364,7 @@ int BitmapFont::getTextWidth(BatchRenderer* batch, const std::string& text) cons
     }
 
     maxLineWidth = Max(maxLineWidth, lineWidth);
-    return static_cast<int>(maxLineWidth);
+    return static_cast<int>(maxLineWidth * scale);
 }
 
 void BitmapFont::debugDrawAtlas(BatchRenderer* batch, int x, int y, int w, int h) const

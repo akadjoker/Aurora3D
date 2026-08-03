@@ -25,6 +25,7 @@ ScrollBar::ScrollBar(Environment* env, Element* parent, int id, const IntRect& r
     , mUpButton(nullptr)
     , mDownButton(nullptr)
 {
+    setType(ElementType::ScrollBar);
     refreshControls();
     updateThumbGeometry();
 }

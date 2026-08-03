@@ -11,6 +11,7 @@ namespace UI
 Menu::Menu(Environment* env, Element* parent, int id, const IntRect& rect)
     : ContextMenu(env, parent, id, rect, false, true)
 {
+    setType(ElementType::Menu);
     setNotClipped(false);
     recalculateSize();
 }
@@ -37,7 +38,7 @@ void Menu::draw()
     skin->draw2DRectangle(skin->getColor(DefaultColor::Shadow), bottomLine, &mAbsoluteClippingRect);
 
     Font* font = skin->getFont();
-    const int fontSize = 16;
+    const int fontSize = kDefaultFontSize;
     const int lineHeight = font ? font->getLineHeight(fontSize) : 16;
 
     for (int i = 0; i < static_cast<int>(mItems.size()); ++i)
@@ -136,7 +137,7 @@ void Menu::recalculateSize()
 {
     Skin* skin = mEnvironment ? mEnvironment->getSkin() : nullptr;
     Font* font = skin ? skin->getFont() : nullptr;
-    const int fontSize = 16;
+    const int fontSize = kDefaultFontSize;
     const int lineHeight = font ? font->getLineHeight(fontSize) : 16;
     int height = lineHeight + 5;
 

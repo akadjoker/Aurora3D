@@ -11,6 +11,7 @@ namespace Aurora
         CheckBox::CheckBox(Environment *env, Element *parent, int id, const IntRect &rect)
             : Element(env, parent, id, rect), mChecked(false), mDrawBorder(true), mHovered(false)
         {
+            setType(ElementType::CheckBox);
         }
 
         void CheckBox::setChecked(bool checked)
@@ -117,7 +118,7 @@ namespace Aurora
                                            : skin->getColor(DefaultColor::GrayText);
 
                 Font *font = skin->getFont();
-                const int fontSize = 16;
+                const int fontSize = kDefaultFontSize;
                 int textX = boxX + boxSize + skin->getSize(DefaultSize::TextDistanceX);
                 int textY = rectTop(mAbsoluteRect) +
                             (rectHeight(mAbsoluteRect) - font->getLineHeight(fontSize)) / 2;

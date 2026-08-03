@@ -9,9 +9,55 @@ namespace Aurora
     namespace UI
     {
 
-        Window::Window(Environment *env, Element *parent, int id, const IntRect &rect)
-            : Element(env, parent, id, rect), mCloseButton(nullptr), mMinimizeButton(nullptr), mDragging(false), mDragStartX(0), mDragStartY(0), mModal(false), mDrawBackground(true), mHovered(false), mMinimized(false), mRestoreHeight(rect.height), mResizable(true), mResizing(false), mResizeStartW(0), mResizeStartH(0), mResizeStartMouseX(0), mResizeStartMouseY(0)
+        namespace
         {
+        // Full-screen catch-all sibling inserted right below a modal Window
+        // in z-order (see Window::setModal()). Dims the rest of the screen
+        // and swallows mouse events that reach it - which, since
+        // Environment::getElementAt() always hit-tests top-most-first, is
+        // exactly everything not covered by the modal window itself.
+        class ModalOverlay : public Element
+        {
+        public:
+            ModalOverlay(Environment* env, Element* parent, const IntRect& rect)
+                : Element(env, parent, -1, rect)
+            {
+                setSubElement(true);
+                setAnchors(true, true, true, true); // stretch with the parent (e.g. screen resize)
+            }
+
+            virtual void draw() override
+            {
+                if (!mVisible)
+                    return;
+                Skin* skin = mEnvironment->getSkin();
+                BatchRenderer* batch = mEnvironment->getBatchRenderer();
+                if (!skin || !batch)
+                    return;
+                applyClip(batch);
+                skin->draw2DRectangle(Color(0, 0, 0, 120), mAbsoluteRect, &mAbsoluteClippingRect);
+            }
+
+            virtual bool onEvent(const Event& event) override
+            {
+                switch (event.type)
+                {
+                case EventType::MousePressed:
+                case EventType::MouseReleased:
+                case EventType::MouseWheel:
+                    return true; // swallow - never bubbles to whatever's dimmed behind it
+                default:
+                    return false;
+                }
+            }
+        };
+        }
+
+        Window::Window(Environment *env, Element *parent, int id, const IntRect &rect)
+            : Element(env, parent, id, rect), mCloseButton(nullptr), mMinimizeButton(nullptr), mDragging(false), mDragStartX(0), mDragStartY(0), mModal(false), mDrawBackground(true), mHovered(false), mMinimized(false), mRestoreRect(rect), mResizable(true), mResizing(false), mResizeStartW(0), mResizeStartH(0), mResizeStartMouseX(0), mResizeStartMouseY(0), mPreferredWidth(rect.width), mPreferredHeight(rect.height), mModalOverlay(nullptr)
+        {
+            setType(ElementType::Window);
+
             // Close button in the top-right corner of the title bar.
             const int titleBarHeight = getTitleBarHeight();
             const int btnSize = titleBarHeight - 4;
@@ -29,6 +75,13 @@ namespace Aurora
             updateAbsolutePosition();
         }
 
+        void Window::setRelativeRect(const IntRect& rect)
+        {
+            Element::setRelativeRect(rect);
+            repositionTitleBarButtons();
+            onResized();
+        }
+
         void Window::repositionTitleBarButtons()
         {
             const int titleBarHeight = getTitleBarHeight();
@@ -44,6 +97,38 @@ namespace Aurora
         Window::~Window()
         {
             // The close button is a child element and will be deleted by ~Element().
+            // The overlay is a sibling (child of mParent, not of this window), so it
+            // needs its own explicit cleanup here.
+            delete mModalOverlay;
+        }
+
+        void Window::setModal(bool modal)
+        {
+            if (mModal == modal)
+                return;
+            mModal = modal;
+
+            if (mModal)
+            {
+                if (!mModalOverlay && mParent)
+                {
+                    IntRect parentRect = mParent->getRelativeRect();
+                    mModalOverlay = new ModalOverlay(mEnvironment, mParent, IntRect(0, 0, parentRect.width, parentRect.height));
+                    mParent->bringToFront(mModalOverlay);
+                    mParent->bringToFront(this); // keep this window above its own overlay
+                }
+            }
+            else if (mModalOverlay)
+            {
+                delete mModalOverlay;
+                mModalOverlay = nullptr;
+            }
+        }
+
+        void Window::setShowMinimizeButton(bool show)
+        {
+            if (mMinimizeButton)
+                mMinimizeButton->setVisible(show);
         }
 
         int Window::getTitleBarHeight() const
@@ -142,11 +227,15 @@ namespace Aurora
             IntRect r = mRelativeRect;
             r.width = Max(minW, mResizeStartW + dx);
             r.height = Max(minH, mResizeStartH + dy);
-            setRelativeRect(r);
-            mRestoreHeight = r.height;
+            setRelativeRect(r); // now also reposition-buttons + onResized(), see the override above
+            mRestoreRect = r;
 
-            repositionTitleBarButtons();
-            onResized();
+            // This is an intentional, user-driven resize - it redefines what
+            // "preferred" means going forward (unlike Environment::setScreenSize()
+            // auto-shrinking the window to fit a smaller screen, which must
+            // NOT touch this, or the window could never grow back).
+            mPreferredWidth = r.width;
+            mPreferredHeight = r.height;
         }
 
         void Window::stopResize()
@@ -166,6 +255,8 @@ namespace Aurora
                 mParent->onEvent(evt);
 
             setVisible(false);
+            if (mModalOverlay)
+                mModalOverlay->setVisible(false);
         }
 
         void Window::setMinimized(bool minimized)
@@ -177,12 +268,12 @@ namespace Aurora
             IntRect r = mRelativeRect;
             if (mMinimized)
             {
-                mRestoreHeight = mRelativeRect.height;
+                mRestoreRect = mRelativeRect;
                 r.height = getTitleBarHeight();
             }
             else
             {
-                r.height = mRestoreHeight;
+                r = mRestoreRect;
             }
             setRelativeRect(r);
         }
@@ -285,7 +376,7 @@ namespace Aurora
             {
                 Color titleColor = skin->getColor(DefaultColor::ActiveCaptionText);
                 Font *font = skin->getFont();
-                const int fontSize = 16;
+                const int fontSize = 12;
                 int textY = rectTop(titleBarRect) +
                             (titleBarHeight - font->getLineHeight(fontSize)) / 2;
                 int textX = rectLeft(titleBarRect) + 4;

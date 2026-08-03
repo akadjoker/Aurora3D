@@ -17,6 +17,11 @@ void FeedGuiInput(UI::Environment& gui, float dt)
     if (Input::IsMouseReleased(LEFT))
         gui.onMouseReleased(static_cast<int>(mousePos.x), static_cast<int>(mousePos.y), 0);
 
+    if (Input::IsMousePressed(RIGHT))
+        gui.onMousePressed(static_cast<int>(mousePos.x), static_cast<int>(mousePos.y), 1);
+    if (Input::IsMouseReleased(RIGHT))
+        gui.onMouseReleased(static_cast<int>(mousePos.x), static_cast<int>(mousePos.y), 1);
+
     float wheel = Input::GetMouseWheelMoveV();
     if (wheel != 0.0f)
     {

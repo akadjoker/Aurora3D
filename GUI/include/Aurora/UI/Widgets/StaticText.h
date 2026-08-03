@@ -13,6 +13,12 @@ public:
     StaticText(Environment* env, Element* parent, int id, const IntRect& rect);
 
     virtual void draw() override;
+
+    void setTextAlign(TextAlign align) { mTextAlign = align; }
+    TextAlign getTextAlign() const { return mTextAlign; }
+
+private:
+    TextAlign mTextAlign = TextAlign::Left;
 };
 
 } // namespace UI

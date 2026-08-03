@@ -82,6 +82,42 @@ Skin::Skin(SkinType type, BatchRenderer* batch)
     mColors[static_cast<int>(DefaultColor::GrayEditable)]   = Color(192, 192, 192, 255);
     mColors[static_cast<int>(DefaultColor::FocusedEditable)] = Color(255, 255, 255, 255);
 
+    if (type == SkinType::Dark)
+    {
+        // VSCode Dark+ inspired palette. Flat by design: DarkShadow/Shadow/
+        // HighLight (the 3D bevel colors drawButtonPaneStandard/
+        // drawSunkenPane/drawWindowBackground use for panel borders) are set
+        // close to Face instead of a bright/dark contrast pair, so the
+        // existing bevel-drawing code renders a thin flat border instead of
+        // a chiseled 3D edge - no changes needed to Skin's draw* methods.
+        mColors[static_cast<int>(DefaultColor::DarkShadow)]       = Color(24, 24, 24, 255);   // #181818
+        mColors[static_cast<int>(DefaultColor::Shadow)]           = Color(60, 60, 60, 255);   // #3c3c3c
+        mColors[static_cast<int>(DefaultColor::Face)]             = Color(37, 37, 38, 255);   // #252526
+        mColors[static_cast<int>(DefaultColor::HighLight)]        = Color(60, 60, 60, 255);   // #3c3c3c
+        mColors[static_cast<int>(DefaultColor::Light)]            = Color(45, 45, 45, 255);   // #2d2d2d
+        mColors[static_cast<int>(DefaultColor::ActiveBorder)]     = Color(0, 122, 204, 255);  // #007acc accent
+        mColors[static_cast<int>(DefaultColor::ActiveCaption)]    = Color(51, 51, 51, 255);   // #333333
+        mColors[static_cast<int>(DefaultColor::ActiveCaptionText)] = Color(255, 255, 255, 255);
+        mColors[static_cast<int>(DefaultColor::AppWorkspace)]     = Color(30, 30, 30, 255);   // #1e1e1e
+        mColors[static_cast<int>(DefaultColor::ButtonText)]       = Color(204, 204, 204, 255); // #cccccc
+        mColors[static_cast<int>(DefaultColor::GrayText)]         = Color(133, 133, 133, 255); // #858585
+        mColors[static_cast<int>(DefaultColor::Highlight)]        = Color(9, 71, 113, 255);   // #094771 selection
+        mColors[static_cast<int>(DefaultColor::HighlightText)]    = Color(255, 255, 255, 255);
+        mColors[static_cast<int>(DefaultColor::InactiveBorder)]   = Color(60, 60, 60, 255);
+        mColors[static_cast<int>(DefaultColor::InactiveCaption)]  = Color(45, 45, 45, 255);
+        mColors[static_cast<int>(DefaultColor::Tooltip)]          = Color(204, 204, 204, 255);
+        mColors[static_cast<int>(DefaultColor::TooltipBackground)] = Color(37, 37, 38, 255);
+        mColors[static_cast<int>(DefaultColor::ScrollBar)]        = Color(30, 30, 30, 255);
+        mColors[static_cast<int>(DefaultColor::Window)]           = Color(30, 30, 30, 255);   // #1e1e1e
+        mColors[static_cast<int>(DefaultColor::WindowSymbol)]     = Color(204, 204, 204, 255);
+        mColors[static_cast<int>(DefaultColor::Icon)]             = Color(204, 204, 204, 255);
+        mColors[static_cast<int>(DefaultColor::IconHighlight)]    = Color(0, 122, 204, 255);
+        mColors[static_cast<int>(DefaultColor::GrayWindowSymbol)] = Color(133, 133, 133, 255);
+        mColors[static_cast<int>(DefaultColor::Editable)]         = Color(60, 60, 60, 255);   // #3c3c3c input bg
+        mColors[static_cast<int>(DefaultColor::GrayEditable)]     = Color(45, 45, 45, 255);
+        mColors[static_cast<int>(DefaultColor::FocusedEditable)]  = Color(60, 60, 60, 255);
+    }
+
     mSizes[static_cast<int>(DefaultSize::ScrollBarSize)] = 14;
     mSizes[static_cast<int>(DefaultSize::MenuHeight)] = 30;
     mSizes[static_cast<int>(DefaultSize::WindowButtonWidth)] = 15;

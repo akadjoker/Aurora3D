@@ -140,9 +140,29 @@ set(UI_SOURCES
     ${UI_DIR}/src/Widgets/Button.cpp
     ${UI_DIR}/src/Widgets/StaticText.cpp
     ${UI_DIR}/src/Widgets/CheckBox.cpp
+    ${UI_DIR}/src/Widgets/RadioButton.cpp
+    ${UI_DIR}/src/Widgets/GroupBox.cpp
     ${UI_DIR}/src/Widgets/Window.cpp
     ${UI_DIR}/src/Widgets/ScrollBar.cpp
+    ${UI_DIR}/src/Widgets/Slider.cpp
+    ${UI_DIR}/src/Widgets/ProgressBar.cpp
+    ${UI_DIR}/src/Widgets/Switch.cpp
+    ${UI_DIR}/src/Widgets/DragFloat.cpp
+    ${UI_DIR}/src/Widgets/PropertyGrid.cpp
+    ${UI_DIR}/src/Widgets/VectorField.cpp
+    ${UI_DIR}/src/Widgets/ColorField.cpp
+    ${UI_DIR}/src/Widgets/Toast.cpp
+    ${UI_DIR}/src/Widgets/SidePanel.cpp
+    ${UI_DIR}/src/Widgets/MessageBox.cpp
+    ${UI_DIR}/src/Widgets/Timeline.cpp
+    ${UI_DIR}/src/Widgets/Timer.cpp
+    ${UI_DIR}/src/Widgets/CircularDial.cpp
+    ${UI_DIR}/src/Widgets/StatusBar.cpp
+    ${UI_DIR}/src/Widgets/Panel.cpp
+    ${UI_DIR}/src/Widgets/BottomPanel.cpp
+    ${UI_DIR}/src/Layout.cpp
     ${UI_DIR}/src/Widgets/ListBox.cpp
+    ${UI_DIR}/src/Widgets/TreeView.cpp
     ${UI_DIR}/src/Widgets/ComboBox.cpp
     ${UI_DIR}/src/Widgets/TabControl.cpp
     ${UI_DIR}/src/Widgets/EditBox.cpp
@@ -299,6 +319,21 @@ target_include_directories(GUIDemo PRIVATE
     ${SDL2_INCLUDE_DIRS}
 )
 target_link_libraries(GUIDemo Aurora AuroraPlatform AuroraUI)
+
+# GUISmokeTest - non-interactive Aurora::UI logic checks (id lookup,
+# ElementType tags, Menu/Toolbar z-order, context-menu open/close, text
+# alignment math). Same check()/gFailures convention as ByteArraySmokeTest/
+# SceneSmokeTest. Still opens a real window - Environment/Skin need a live
+# GL context to build the font atlas - but runs no render loop and needs no
+# human interaction.
+add_executable(GUISmokeTest
+    ${UI_DIR}/tests/gui_smoke_test.cpp
+)
+target_include_directories(GUISmokeTest PRIVATE
+    ${PLATFORM_DIR}/src/SDL
+    ${SDL2_INCLUDE_DIRS}
+)
+target_link_libraries(GUISmokeTest Aurora AuroraPlatform AuroraUI)
 
 # scene_demo_basics - runtime smoke test for GameObject/Component/Scene
 set(SCENEDEMOBASICS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/SceneDemoBasics)

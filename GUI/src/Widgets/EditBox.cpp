@@ -75,6 +75,7 @@ EditBox::EditBox(Environment* env, Element* parent, int id, const IntRect& rect,
     , mMouseMarking(false)
     , mScrollOffset(0)
 {
+    setType(ElementType::EditBox);
 }
 
 void EditBox::setPasswordBox(bool enabled, char passwordChar)

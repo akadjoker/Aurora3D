@@ -17,6 +17,7 @@ Button::Button(Environment* env, Element* parent, int id, const IntRect& rect)
     , mIconDraw(nullptr)
     , mIconDrawUserData(nullptr)
 {
+    setType(ElementType::Button);
 }
 
 void Button::setPressed(bool pressed)
@@ -121,7 +122,7 @@ void Button::draw()
                                    : skin->getColor(DefaultColor::GrayText);
 
         Font* font = skin->getFont();
-        const int fontSize = 16;
+        const int fontSize = kDefaultFontSize;
         int textW = font->getTextWidth(batch, mText, fontSize);
         int textH = font->getLineHeight(fontSize);
         int x = rectLeft(mAbsoluteRect) +

@@ -31,7 +31,15 @@ ListBox::ListBox(Environment* env, Element* parent, int id, const IntRect& rect,
     , mLastClickTime(0)
     , mLastClickIndex(-1)
 {
+    setType(ElementType::ListBox);
     recalculateItemHeight();
+}
+
+void ListBox::setRelativeRect(const IntRect& rect)
+{
+    Element::setRelativeRect(rect);
+    recalculateItemHeight(); // re-fits the scrollbar's rect + max/visibility to the new size
+    recalculateScrollPos();
 }
 
 void ListBox::recalculateItemHeight()
@@ -302,11 +310,11 @@ void ListBox::draw()
         if (static_cast<int>(i) == mSelected)
         {
             skin->draw2DRectangle(highlight, itemRect, &clip);
-            font->drawText(batch, mItems[i].text, startX, itemY + 2, 16, highlightText);
+            font->drawText(batch, mItems[i].text, startX, itemY + 2, kDefaultFontSize, highlightText);
         }
         else
         {
-            font->drawText(batch, mItems[i].text, startX, itemY + 2, 16, normalText);
+            font->drawText(batch, mItems[i].text, startX, itemY + 2, kDefaultFontSize, normalText);
         }
     }
 

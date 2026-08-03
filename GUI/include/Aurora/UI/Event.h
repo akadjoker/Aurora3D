@@ -22,10 +22,18 @@ enum class EventType
     ElementLeft,
     ButtonClicked,
     CheckBoxChanged,
+    RadioChanged,
     WindowClosed,
     ScrollBarChanged,
+    SliderChanged,
+    SwitchChanged,
+    DragFloatChanged,
+    VectorFieldChanged,
+    ColorFieldChanged,
     ListBoxChanged,
     ListBoxSelectedAgain,
+    TreeItemMoved,
+    PropertyChanged,
     ComboBoxChanged,
     TabChanged,
     TabClosed,
@@ -34,7 +42,11 @@ enum class EventType
     DirectorySelected,
     FileDialogCancelled,
     MenuItemSelected,
-    MenuClosed
+    MenuClosed,
+    DialogResult,
+    TimelineChanged,
+    TimerFinished,
+    CircularDialChanged
 };
 
 struct Event

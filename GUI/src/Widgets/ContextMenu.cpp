@@ -17,6 +17,7 @@ ContextMenu::ContextMenu(Environment* env, Element* parent, int id, const IntRec
     , mCloseHandling(CloseHandling::Hide)
     , mAllowFocus(allowFocus)
 {
+    setType(ElementType::ContextMenu);
     setNotClipped(true);
     if (getFocus && mEnvironment)
         mEnvironment->setFocus(this);
@@ -76,11 +77,9 @@ int ContextMenu::insertItem(int index, const std::string& text, int commandId,
 
 void ContextMenu::notifyParentRecalculate()
 {
-    if (mParent)
+    if (mParent && (mParent->getType() == ElementType::ContextMenu || mParent->getType() == ElementType::Menu))
     {
-        ContextMenu* parentMenu = dynamic_cast<ContextMenu*>(mParent);
-        if (parentMenu)
-            parentMenu->recalculateSize();
+        static_cast<ContextMenu*>(mParent)->recalculateSize();
     }
 }
 
@@ -272,7 +271,7 @@ void ContextMenu::draw()
                          mAbsoluteRect, &mAbsoluteClippingRect);
 
     Font* font = skin->getFont();
-    const int fontSize = 16;
+    const int fontSize = kDefaultFontSize;
     const int lineHeight = font ? font->getLineHeight(fontSize) : 16;
 
     for (int i = 0; i < static_cast<int>(mItems.size()); ++i)
@@ -320,19 +319,20 @@ void ContextMenu::draw()
             if (font && !item.text.empty())
             {
                 int textY = rectTop(itemRect) + (itemRect.height - lineHeight) / 2;
-                font->drawText(batch, item.text, rectLeft(itemRect) + 24, textY,
+                font->drawText(batch, item.text, rectLeft(itemRect), textY,
                                fontSize, textColor);
             }
 
-            // Submenu arrow
+            // Submenu arrow (">" chevron, not a filled square) - drawn in
+            // the dedicated right margin outside itemRect, same way the
+            // checked-mark uses the left margin, so it never crowds long
+            // item text.
             if (item.subMenu)
             {
-                IntRect arrowRect;
-                arrowRect.x = rectRight(itemRect) - 14;
-                arrowRect.y = rectTop(itemRect) + itemRect.height / 2 - 4;
-                arrowRect.width = 8;
-                arrowRect.height = 8;
-                skin->draw2DRectangle(textColor, arrowRect, &mAbsoluteClippingRect);
+                float ax = static_cast<float>(rectRight(itemRect) + 6);
+                float ay = static_cast<float>(rectTop(itemRect) + itemRect.height / 2 - 4);
+                batch->SetColor(textColor.r, textColor.g, textColor.b, textColor.a);
+                batch->DrawTriangle(ax, ay, ax, ay + 8.0f, ax + 6.0f, ay + 4.0f);
             }
         }
     }
@@ -520,7 +520,7 @@ void ContextMenu::recalculateSize()
 {
     Skin* skin = mEnvironment ? mEnvironment->getSkin() : nullptr;
     Font* font = skin ? skin->getFont() : nullptr;
-    const int fontSize = 16;
+    const int fontSize = kDefaultFontSize;
     const int lineHeight = font ? font->getLineHeight(fontSize) : 16;
 
     int width = 100;
@@ -535,7 +535,9 @@ void ContextMenu::recalculateSize()
         }
         else
         {
-            item.width = 40 + (font ? font->getTextWidth(
+            // 20px left (checked-mark column) + 24px right (submenu-arrow
+            // clearance) - kept in sync with getItemRect()'s own margins.
+            item.width = 44 + (font ? font->getTextWidth(
                 mEnvironment->getBatchRenderer(), item.text, fontSize) : 0);
             item.height = lineHeight + 4;
             if (item.width > width)
@@ -591,8 +593,11 @@ IntRect ContextMenu::getItemRect(const Item& item, const IntRect& absolute) cons
     IntRect r = absolute;
     r.y += item.pos;
     r.height = item.height;
+    // 20px left column for the checked-mark glyph, 24px right column for
+    // the submenu arrow - matches the 44 extra pixels recalculateSize()
+    // adds to item.width.
     r.x += 20;
-    r.width -= 20 + 10;
+    r.width -= 20 + 24;
     return r;
 }
 

@@ -135,15 +135,6 @@ void SDLPlatformWindow::pollEvents()
         {
             switch (e.window.event)
             {
-                case SDL_WINDOWEVENT_SIZE_CHANGED:
-                case SDL_WINDOWEVENT_RESIZED:
-                    if (e.window.data1 != mWidth || e.window.data2 != mHeight)
-                    {
-                        mWidth = e.window.data1;
-                        mHeight = e.window.data2;
-                        mResized = true;
-                    }
-                    break;
                 case SDL_WINDOWEVENT_MINIMIZED:
                     mMinimized = true;
                     break;
@@ -158,6 +149,22 @@ void SDLPlatformWindow::pollEvents()
                     break;
             }
         }
+    }
+
+    // Deliberately not driven by SIZE_CHANGED/RESIZED/MAXIMIZED events at
+    // all: which of those actually fire (and whether a maximize/fullscreen
+    // toggle sends its own size event or not) varies by window manager -
+    // on Linux especially, some never send one. Asking SDL for the real
+    // current size directly, unconditionally, every call, sidesteps all
+    // of that - mWidth/mHeight can never go stale regardless of which
+    // events this WM does or doesn't bother sending.
+    int w = 0, h = 0;
+    SDL_GetWindowSize(static_cast<SDL_Window*>(mWindow), &w, &h);
+    if (w != mWidth || h != mHeight)
+    {
+        mWidth = w;
+        mHeight = h;
+        mResized = true;
     }
 }
 

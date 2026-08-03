@@ -20,6 +20,12 @@ public:
     virtual void draw() override;
     virtual bool onEvent(const Event& event) override;
 
+    // Re-fits the scrollbar (rect + max/visibility) to the new size -
+    // without this, shrinking the box (e.g. its owning Window resized
+    // smaller) left the scrollbar's old rect/visibility in place, hiding
+    // items with no way to reach them.
+    virtual void setRelativeRect(const IntRect& rect) override;
+
     int addItem(const std::string& text);
     void removeItem(int index);
     void clear();

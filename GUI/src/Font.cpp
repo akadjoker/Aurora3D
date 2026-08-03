@@ -55,7 +55,7 @@ void Font::drawText(BatchRenderer* batch, const std::string& text,
 
     if (mBitmapFont)
     {
-        mBitmapFont->drawText(batch, text, x, y, color);
+        mBitmapFont->drawText(batch, text, x, y, color, size / mSizePixels);
     }
     else
     {
@@ -70,7 +70,7 @@ int Font::getTextWidth(BatchRenderer* batch, const std::string& text, int size) 
 
     if (mBitmapFont)
     {
-        return mBitmapFont->getTextWidth(batch, text);
+        return mBitmapFont->getTextWidth(batch, text, size / mSizePixels);
     }
     else
     {
@@ -81,7 +81,7 @@ int Font::getTextWidth(BatchRenderer* batch, const std::string& text, int size) 
 int Font::getLineHeight(int size) const
 {
     if (mBitmapFont)
-        return mBitmapFont->getLineHeight();
+        return mBitmapFont->getLineHeight(size / mSizePixels);
     return size;
 }
 
