@@ -17,6 +17,7 @@
 #include "Aurora/Shadow/CascadedShadowMap.h"
 #include "Aurora/Scene/Scene.h"
 #include "Aurora/Scene/MeshManager.h"
+#include "Aurora/Scene/MaterialSerializer.h"
 #include "Aurora/Scene/SkeletalMesh.h"
 #include "Aurora/Scene/Components/MeshRenderer.h"
 #include "Aurora/Scene/Components/SkeletalAnimatorComponent.h"
@@ -37,9 +38,6 @@ using namespace Aurora::Scene;
 namespace
 {
 
-// name, grid x, grid z - straight port of Sandbox.lua's
-// SandboxUtilities_CreateObject calls (skipping the mass argument, no
-// physics here). Grid units get multiplied by kGridSpacing below.
 struct ModularPiece { const char* name; float gx; float gz; };
 const ModularPiece kLayout[] = {
     // misc
@@ -80,61 +78,20 @@ int main(int, char**)
     if (!rs.initialize(window.getWidth(), window.getHeight(), /*enableGLDebug=*/true))
         return 1;
 
-    GpuProgramManager& gpm = GpuProgramManager::getSingleton();
-    if (!gpm.createProgramFromFile("csm_scene_vs", "shaders/csm_scene.vert", GpuProgram::VERTEX_PROGRAM) ||
-        !gpm.createProgramFromFile("csm_scene_fs", "shaders/csm_scene.frag", GpuProgram::FRAGMENT_PROGRAM) ||
-        !gpm.createProgramFromFile("shadow_caster_vs", "shaders/shadow_caster.vert", GpuProgram::VERTEX_PROGRAM) ||
-        !gpm.createProgramFromFile("shadow_caster_fs", "shaders/shadow_caster.frag", GpuProgram::FRAGMENT_PROGRAM))
+    // Shaders, textures, and passes for these three materials all come from
+    // their .material.json (see assets/materials/sandbox_*.material.json) -
+    // MaterialSerializer::load() calls GpuProgramManager::createProgramFromFile
+    // and TextureManager::createManual/loadFromFile internally.
+    Material* modularMat = MaterialSerializer::load("materials/sandbox_modular.material.json");
+    Material* groundMat = MaterialSerializer::load("materials/sandbox_ground.material.json");
+    Material* casterMat = MaterialSerializer::load("materials/sandbox_caster.material.json");
+    if (!modularMat || !groundMat || !casterMat)
     {
-        Log::error("SandboxDemo: failed to load shaders");
+        Log::error("SandboxDemo: failed to load materials");
         return 1;
     }
-
- 
-    Texture* modularTex = TextureManager::getSingleton().createManual("ModularDiffuse");
-    modularTex->loadFromFile("models/nobiax_modular/textures/modularDiffuse.png");
-    Texture* modularNormalTex = TextureManager::getSingleton().createManual("ModularNormal");
-    modularNormalTex->loadFromFile("models/nobiax_modular/textures/modularNormal.png");
-    Texture* modularSpecTex = TextureManager::getSingleton().createManual("ModularSpecular");
-    modularSpecTex->loadFromFile("models/nobiax_modular/textures/modularSpecular.png");
-
-    Texture* groundTex = TextureManager::getSingleton().createManual("Ground2Diffuse");
-    groundTex->loadFromFile("models/nobiax_modular/textures/ground2Diffuse.tga");
-    Texture* groundNormalTex = TextureManager::getSingleton().createManual("Ground2Normal");
-    groundNormalTex->loadFromFile("models/nobiax_modular/textures/ground2Normal.tga");
-    Texture* groundSpecTex = TextureManager::getSingleton().createManual("Ground2Specular");
-    groundSpecTex->loadFromFile("models/nobiax_modular/textures/ground2Specular.png");
-
-    Material* modularMat = MaterialManager::getSingleton().create("ModularMaterial");
-    Pass* modularPass = modularMat->createTechnique()->createPass();
-    modularPass->setVertexProgram("csm_scene_vs");
-    modularPass->setFragmentProgram("csm_scene_fs");
-    modularPass->setDepthWrite(true);
-    modularPass->setDepthCheck(true);
-    modularPass->setCullingMode(CULL_CLOCKWISE);
-    modularPass->addTextureUnit(0, modularTex, "uColorTex");
-    modularPass->addTextureUnit(1, modularNormalTex, "uNormalTex");
-    modularPass->addTextureUnit(2, modularSpecTex, "uSpecularTex");
-
-    Material* groundMat = MaterialManager::getSingleton().create("Ground2Material");
-    Pass* groundPass = groundMat->createTechnique()->createPass();
-    groundPass->setVertexProgram("csm_scene_vs");
-    groundPass->setFragmentProgram("csm_scene_fs");
-    groundPass->setDepthWrite(true);
-    groundPass->setDepthCheck(true);
-    groundPass->setCullingMode(CULL_CLOCKWISE);
-    groundPass->addTextureUnit(0, groundTex, "uColorTex");
-    groundPass->addTextureUnit(1, groundNormalTex, "uNormalTex");
-    groundPass->addTextureUnit(2, groundSpecTex, "uSpecularTex");
-    groundMat->setCastShadows(false);
-
-    Material* casterMat = MaterialManager::getSingleton().create("SandboxCaster");
-    Pass* casterPass = casterMat->createTechnique()->createPass();
-    casterPass->setVertexProgram("shadow_caster_vs");
-    casterPass->setFragmentProgram("shadow_caster_fs");
-    casterPass->setDepthWrite(true);
-    casterPass->setDepthCheck(true);
-    casterPass->setCullingMode(CULL_NONE);
+    Pass* modularPass = modularMat->getTechnique()->getPasses()[0];
+    Pass* groundPass = groundMat->getTechnique()->getPasses()[0];
 
  
     MeshManager& meshMgr = MeshManager::getSingleton();
@@ -167,11 +124,11 @@ int main(int, char**)
                 piece.name, b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z, kGridSpacing);
         }
 
-        // GameObject* go = scene.create(piece.name);
-        // go->setPosition(Vec3(piece.gx * kGridSpacing, -b.min.y, piece.gz * kGridSpacing));
-        // MeshRenderer* mr = go->addComponent<MeshRenderer>();
-        // mr->setMesh(skel->getMesh());
-        // mr->setMaterial(modularMat);
+        GameObject* go = scene.create(piece.name);
+        go->setPosition(Vec3(piece.gx * kGridSpacing, -b.min.y, piece.gz * kGridSpacing));
+        MeshRenderer* mr = go->addComponent<MeshRenderer>();
+        mr->setMesh(skel->getMesh());
+        mr->setMaterial(modularMat);
     }
     Log::info("SandboxDemo: loaded %d/%zu modular pieces", loaded, sizeof(kLayout) / sizeof(kLayout[0]));
 
@@ -222,32 +179,16 @@ int main(int, char**)
             Log::info("  submesh[%zu] verts=%zu", si, sm->vertexData->vertexCount);
         }
 
-        Texture* sinbadBodyTex = TextureManager::getSingleton().createManual("SinbadBody");
-        if (!sinbadBodyTex->loadFromFile("models/sinbad/textures/sinbad_body.tga"))
-        Log::error("SandboxDemo: failed to load sinbad_body.tga");
-        Texture* sinbadClothesTex = TextureManager::getSingleton().createManual("SinbadClothes");
-        if (!sinbadClothesTex->loadFromFile("models/sinbad/textures/sinbad_clothes.tga"))
-        Log::error("SandboxDemo: failed to load sinbad_clothes.tga");
-      //  TextureManager::getSingleton().set_flip_on_load(true); // OGRE's .tga exports are upside-down relative to our UV convention
-        Texture* sinbadSwordTex = TextureManager::getSingleton().createManual("SinbadSwordTex");
-        if (!sinbadSwordTex->loadFromFile("models/sinbad/textures/sinbad_sword.tga"))
-            Log::error("SandboxDemo: failed to load sinbad_sword.tga");
-
-        auto makeSinbadMat = [&](const char* name, Texture* tex) -> Material*
+        // Textures, shaders, and pass state for these three come from
+        // sinbad_{body,clothes,sword}.material.json (see assets/materials/).
+        Material* sinbadBodyMat = MaterialSerializer::load("materials/sinbad_body.material.json");
+        Material* sinbadClothesMat = MaterialSerializer::load("materials/sinbad_clothes.material.json");
+        Material* sinbadSwordMat = MaterialSerializer::load("materials/sinbad_sword.material.json");
+        if (!sinbadBodyMat || !sinbadClothesMat || !sinbadSwordMat)
         {
-            Material* mat = MaterialManager::getSingleton().create(name);
-            Pass* p = mat->createTechnique()->createPass();
-            p->setVertexProgram("csm_scene_vs");
-            p->setFragmentProgram("csm_scene_fs");
-            p->setDepthWrite(true);
-            p->setDepthCheck(true);
-            p->setCullingMode(CULL_CLOCKWISE);
-            p->addTextureUnit(0, tex, "uColorTex");
-            return mat;
-        };
-        Material* sinbadBodyMat = makeSinbadMat("SinbadBodyMaterial", sinbadBodyTex);
-        Material* sinbadClothesMat = makeSinbadMat("SinbadClothesMaterial", sinbadClothesTex);
-        Material* sinbadSwordMat = makeSinbadMat("SinbadSwordMaterial", sinbadSwordTex);
+            Log::error("SandboxDemo: failed to load sinbad materials");
+            return 1;
+        }
         sinbadBodyPass = sinbadBodyMat->getTechnique()->getPasses()[0];
         sinbadClothesPass = sinbadClothesMat->getTechnique()->getPasses()[0];
         sinbadSwordPass = sinbadSwordMat->getTechnique()->getPasses()[0];
@@ -281,8 +222,8 @@ int main(int, char**)
         // index -> guessed material, by descending vertex count: Body(1888),
         // Clothes(1533), Gold(688), Sheaths(583), Spikes(302), Teeth(288), Eyes(252)
         Material* sinbadSubmeshMats[7] = {
-            sinbadBodyMat, sinbadBodyMat, sinbadSwordMat, sinbadClothesMat,
-            sinbadClothesMat, sinbadBodyMat, sinbadClothesMat,
+            sinbadBodyMat, sinbadBodyMat, sinbadClothesMat, sinbadClothesMat,
+            sinbadSwordMat, sinbadBodyMat, sinbadClothesMat,
         };
         for (size_t si = 0; si < sinbadSkel->getMesh()->getSubMeshes().size() && si < 7; ++si)
         {
@@ -301,7 +242,7 @@ int main(int, char**)
         SkeletalMesh* swordSkel = meshMgr.loadSkeletal("sword", "models/sinbad/sword.mcf");
         if (swordSkel && swordSkel->getMesh())
         {
-            Material* swordMat = makeSinbadMat("SwordMaterial", sinbadSwordTex);
+            Material* swordMat = sinbadSwordMat;
             GameObject* swordGo = scene.create("Sword", sinbadGo);
             MeshRenderer* swordMr = swordGo->addComponent<MeshRenderer>();
             swordMr->setMesh(swordSkel->getMesh());

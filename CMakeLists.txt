@@ -109,6 +109,7 @@ add_library(AuroraPlatform STATIC
     ${PLATFORM_DIR}/src/SDL/SDLClipboardProvider.cpp
     ${PLATFORM_DIR}/src/SDL/Timer.cpp
     ${PLATFORM_DIR}/src/WindowRenderTarget.cpp
+    ${PLATFORM_DIR}/src/GuiInputBridge.cpp
 )
 
 target_include_directories(AuroraPlatform PUBLIC

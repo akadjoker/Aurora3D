@@ -1,0 +1,19 @@
+{
+  "name": "ModularMaterial",
+  "cast_shadows": true,
+  "receive_shadows": true,
+  "passes": [
+    {
+      "vertex_program": { "name": "csm_scene_vs", "file": "shaders/csm_scene.vert" },
+      "fragment_program": { "name": "csm_scene_fs", "file": "shaders/csm_scene.frag" },
+      "depth_write": true,
+      "depth_check": true,
+      "cull_mode": "clockwise",
+      "textures": [
+        { "unit": 0, "sampler": "uColorTex", "file": "models/nobiax_modular/textures/modularDiffuse.png" },
+        { "unit": 1, "sampler": "uNormalTex", "file": "models/nobiax_modular/textures/modularNormal.png" },
+        { "unit": 2, "sampler": "uSpecularTex", "file": "models/nobiax_modular/textures/modularSpecular.png" }
+      ]
+    }
+  ]
+}
