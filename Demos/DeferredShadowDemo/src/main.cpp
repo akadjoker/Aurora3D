@@ -4,7 +4,7 @@
   of truth. A shadowed directional sun is combined with six moving,
   unshadowed point lights.
 
-  Keys: WASD+RMB fly, L toggles light rotation. (Cascade/heatmap debug
+  Keys: WASD+RMB fly, T/G change hour, L toggles the sun. (Cascade/heatmap debug
   overlays are Fase 6's job, not built here - this demo only proves the
   receiver shader samples real depth-texture shadows correctly.)
 **************************************************************************** */
@@ -71,7 +71,7 @@ static void buildProceduralHDREnvironment(std::vector<float>& pixels, int width,
 int main(int, char**)
 {
     Platform::SDLPlatformWindow window;
-    if (!window.create("DeferredShadowDemo - WASD+RMB fly, L: rotate sun", 1280, 720, /*debugContext=*/true))
+    if (!window.create("DeferredShadowDemo - T/G: hour, L: sun on/off", 1280, 720, /*debugContext=*/true))
     {
         Log::error("Failed to create window");
         return 1;
@@ -312,8 +312,9 @@ int main(int, char**)
     // make the comparison immediate without recompiling.
     csm.setConstantBiasScale(0.5f);
 
-    bool rotateLight = true;
-    float lightAngle = 60.0f;
+    float sunHour = 9.0f;
+    float lastDayHour = sunHour;
+    scene.setSunHour(sunHour);
     float elapsed = 0.0f;
     bool showCascades = false;
     bool useIBL = ibl.isReady();
@@ -323,7 +324,7 @@ int main(int, char**)
         return 1;
     hud.Resize(window.getWidth(), window.getHeight());
 
-    Log::info("DeferredShadowDemo: WASD+RMB fly, L: toggle light rotation");
+    Log::info("DeferredShadowDemo: WASD+RMB fly, T/G: change hour, L: sun on/off");
 
     Aurora::Timer timer;
     while (window.isOpen())
@@ -335,7 +336,16 @@ int main(int, char**)
         window.pollEvents();
         if (window.isMinimized()) continue;
 
-        if (Input::IsKeyPressed(KEY_L)) rotateLight = !rotateLight;
+        if (Input::IsKeyPressed(KEY_L))
+        {
+            if (scene.getSunHour() < 0.0f)
+                sunHour = lastDayHour;
+            else
+            {
+                lastDayHour = sunHour;
+                sunHour = -1.0f;
+            }
+        }
         if (Input::IsKeyPressed(KEY_I) && ibl.isReady())
         {
             useIBL = !useIBL;
@@ -350,11 +360,11 @@ int main(int, char**)
             csm.setConstantBiasScale(std::max(0.0f, csm.getConstantBiasScale() - 0.1f));
         if (Input::IsKeyPressed(KEY_O))
             csm.setConstantBiasScale(csm.getConstantBiasScale() + 0.1f);
-        if (rotateLight) lightAngle += 12.0f * dt;
-
-        Vec3 lightDir = Vec3(std::cos(degToRad(lightAngle)) * 0.6f, -1.0f,
-                              std::sin(degToRad(lightAngle)) * 0.6f).normalized();
-        scene.getSunLight().setDirection(lightDir);
+        if (Input::IsKeyDown(KEY_T)) sunHour += 2.0f * dt;
+        if (Input::IsKeyDown(KEY_G)) sunHour -= 2.0f * dt;
+        scene.setSunHour(sunHour);
+        sunHour = scene.getSunHour();
+        if (sunHour >= 0.0f) lastDayHour = sunHour;
 
         for (size_t i = 0; i < pointLightObjects.size(); ++i)
         {
@@ -389,7 +399,7 @@ int main(int, char**)
         scene.updateShadowMaps(rs, csm, casterMat, aspect);
 
         // ---- Main pass ----
-        rs.setShadowMap(&csm);
+        rs.setShadowMap(scene.getSunLight().isVisible() ? &csm : nullptr);
         rs.setRenderTarget(nullptr);
         rs.setViewport(0, 0, width, height);
         rs.setClearColor(0.45f, 0.55f, 0.7f, 1.0f);
@@ -412,10 +422,11 @@ int main(int, char**)
         hud.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)255, (unsigned char)255);
         char line[160];
         RenderSystem::FrameStats fs = rs.getFrameStats();
-        std::snprintf(line, sizeof(line), "FPS %.0f | draws %zu | IBL %s [I] | CSM %s [C] | bias %.2f [P/O] | sun %.0f [L]",
+        const char* sunState = (sunHour < 0.0f) ? "OFF" : "ON";
+        std::snprintf(line, sizeof(line), "FPS %.0f | draws %zu | IBL %s [I] | CSM %s [C] | bias %.2f [P/O] | sun %s %.1fh [T/G,L]",
             (dt > 0.0f) ? 1.0f / dt : 0.0f, fs.drawCalls,
             useIBL ? "ON" : "OFF", showCascades ? "DEBUG" : "SHADED",
-            csm.getConstantBiasScale(), lightAngle);
+            csm.getConstantBiasScale(), sunState, sunHour);
         hud.DrawText(10.0f, 10.0f, 16.0f, line);
         hud.EndFrame();
         hud.DrawRenderBatch();

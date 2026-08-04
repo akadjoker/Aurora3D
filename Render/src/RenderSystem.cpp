@@ -529,7 +529,8 @@ void RenderSystem::applyPass(Pass* pass)
         if (colLoc >= 0)
         {
             const Vec3& c = mSunLight->getDiffuseColour();
-            mBoundProgram->setUniform3f(colLoc, c.x, c.y, c.z);
+            const float enabled = mSunLight->isVisible() ? 1.0f : 0.0f;
+            mBoundProgram->setUniform3f(colLoc, c.x * enabled, c.y * enabled, c.z * enabled);
         }
     }
     GLint ambLoc = mBoundProgram->getUniformLocation("uAmbient");

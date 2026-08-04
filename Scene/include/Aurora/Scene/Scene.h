@@ -51,6 +51,16 @@ namespace Aurora
             // which is what every demo up to this point was doing.
             Light &getSunLight() { return mSunLight; }
             const Light &getSunLight() const { return mSunLight; }
+
+            // Drives the directional sun through a simple 24-hour arc.
+            // 06:00 is sunrise, 12:00 is overhead and 18:00 is sunset.
+            // Values >= 24 wrap around; a negative value explicitly disables
+            // the sun (and therefore its direct-light and CSM work). Callers
+            // can still use getSunLight() directly for fully manual control.
+            void setSunHour(float hours);
+            float getSunHour() const { return mSunHour; }
+            static Vec3 sunDirectionFromHour(float hours);
+
             void setAmbientColour(const Vec3 &c) { mAmbientColour = c; }
             const Vec3 &getAmbientColour() const { return mAmbientColour; }
 
@@ -282,6 +292,7 @@ namespace Aurora
             // match what CSShadowsDemo/SponzaDemo/PowerplantDemo were each
             // hardcoding individually before this existed.
             Light mSunLight{LT_DIRECTIONAL};
+            float mSunHour = 12.0f;
             Vec3 mAmbientColour{0.16f, 0.17f, 0.2f};
         };
 
