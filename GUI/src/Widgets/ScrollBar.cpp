@@ -32,7 +32,6 @@ ScrollBar::ScrollBar(Environment* env, Element* parent, int id, const IntRect& r
 
 void ScrollBar::refreshControls()
 {
-    Skin* skin = mEnvironment->getSkin();
     int btnSize = mHorizontal ? mRelativeRect.height : mRelativeRect.width;
 
     if (mHorizontal)
@@ -40,22 +39,41 @@ void ScrollBar::refreshControls()
         IntRect upRect(0, 0, btnSize, mRelativeRect.height);
         IntRect downRect(mRelativeRect.width - btnSize, 0, btnSize, mRelativeRect.height);
 
-        mUpButton = mEnvironment->addButton(upRect, this, UpButtonId, "<");
-        mDownButton = mEnvironment->addButton(downRect, this, DownButtonId, ">");
+        if (mUpButton) mUpButton->setRelativeRect(upRect);
+        else mUpButton = mEnvironment->addButton(upRect, this, UpButtonId, "<");
+        if (mDownButton) mDownButton->setRelativeRect(downRect);
+        else mDownButton = mEnvironment->addButton(downRect, this, DownButtonId, ">");
     }
     else
     {
         IntRect upRect(0, 0, mRelativeRect.width, btnSize);
         IntRect downRect(0, mRelativeRect.height - btnSize, mRelativeRect.width, btnSize);
 
-        mUpButton = mEnvironment->addButton(upRect, this, UpButtonId, "^");
-        mDownButton = mEnvironment->addButton(downRect, this, DownButtonId, "v");
+        if (mUpButton) mUpButton->setRelativeRect(upRect);
+        else mUpButton = mEnvironment->addButton(upRect, this, UpButtonId, "^");
+        if (mDownButton) mDownButton->setRelativeRect(downRect);
+        else mDownButton = mEnvironment->addButton(downRect, this, DownButtonId, "v");
     }
 
     if (mUpButton)
         mUpButton->setSubElement(true);
     if (mDownButton)
         mDownButton->setSubElement(true);
+}
+
+void ScrollBar::setRelativeRect(const IntRect& rect)
+{
+    Element::setRelativeRect(rect);
+    refreshControls();
+    updateThumbGeometry();
+}
+
+void ScrollBar::setRange(int minVal, int maxVal)
+{
+    mMin = minVal;
+    mMax = Max(maxVal, minVal);
+    clampPos();
+    updateThumbGeometry();
 }
 
 void ScrollBar::updateThumbGeometry()
@@ -74,6 +92,11 @@ void ScrollBar::updateThumbGeometry()
     {
         int btnSize = mRelativeRect.height;
         int track = mRelativeRect.width - 2 * btnSize;
+        if (track <= 0)
+        {
+            setRect(mSliderRect, btnSize, 0, 0, mRelativeRect.height);
+            return;
+        }
         int thumbSize = track / (range + 1);
         if (thumbSize < btnSize)
             thumbSize = btnSize;
@@ -85,6 +108,11 @@ void ScrollBar::updateThumbGeometry()
     {
         int btnSize = mRelativeRect.width;
         int track = mRelativeRect.height - 2 * btnSize;
+        if (track <= 0)
+        {
+            setRect(mSliderRect, 0, btnSize, mRelativeRect.width, 0);
+            return;
+        }
         int thumbSize = track / (range + 1);
         if (thumbSize < btnSize)
             thumbSize = btnSize;
@@ -108,6 +136,7 @@ void ScrollBar::setPos(int pos)
         return;
     mPos = pos;
     clampPos();
+    updateThumbGeometry();
     notifyChanged();
 }
 
@@ -136,6 +165,8 @@ int ScrollBar::getPosFromMousePos(int x, int y) const
     {
         int btnSize = mRelativeRect.height;
         int track = mRelativeRect.width - 2 * btnSize;
+        if (track <= 0)
+            return mMin;
         int p = x - absX - btnSize;
         int pos = mMin + p * range / track;
         return pos;
@@ -144,6 +175,8 @@ int ScrollBar::getPosFromMousePos(int x, int y) const
     {
         int btnSize = mRelativeRect.width;
         int track = mRelativeRect.height - 2 * btnSize;
+        if (track <= 0)
+            return mMin;
         int p = y - absY - btnSize;
         int pos = mMin + p * range / track;
         return pos;

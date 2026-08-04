@@ -35,6 +35,13 @@ Element::Element(Environment* env, Element* parent, int id, const IntRect& rect)
 
 Element::~Element()
 {
+    // Environment keeps a few non-owning pointers into the tree (focus,
+    // hover and the element whose release is being suppressed). Clear them
+    // before this object's storage becomes invalid. Children notify the
+    // environment in turn while removeAllChildren() destroys the subtree.
+    if (mEnvironment)
+        mEnvironment->onElementDestroyed(this);
+
     removeAllChildren();
     if (mParent)
         mParent->removeChild(this);
@@ -84,8 +91,16 @@ void Element::removeAllChildren()
 
 void Element::update(float dt)
 {
-    for (Element* child : mChildren)
-        child->update(dt);
+    // update() can emit GUI events (Timer is the obvious example), and an
+    // application callback may add/remove children in response. Iterate a
+    // snapshot so mutating mChildren cannot invalidate this traversal, and
+    // skip entries that were removed before their turn.
+    const std::vector<Element*> children = mChildren;
+    for (Element* child : children)
+    {
+        if (std::find(mChildren.begin(), mChildren.end(), child) != mChildren.end())
+            child->update(dt);
+    }
 }
 
 void Element::setRelativeRect(const IntRect& rect)

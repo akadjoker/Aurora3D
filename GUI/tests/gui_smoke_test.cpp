@@ -207,6 +207,182 @@ struct ClickCounter
 {
     static void run(const Event&, void* userdata) { (*static_cast<int*>(userdata))++; }
 };
+
+struct RegisteringCallback
+{
+    Environment* gui;
+    int firstCount;
+    int addedCount;
+
+    static void added(const Event&, void* userdata)
+    {
+        ++static_cast<RegisteringCallback*>(userdata)->addedCount;
+    }
+
+    static void first(const Event& event, void* userdata)
+    {
+        RegisteringCallback* state = static_cast<RegisteringCallback*>(userdata);
+        ++state->firstCount;
+        state->gui->on(event.caller->getId(), event.type, &RegisteringCallback::added, state);
+    }
+};
+
+struct DeleteCallerCallback
+{
+    static void run(const Event& event, void*) { delete event.caller; }
+};
+
+struct DeleteElementCallback
+{
+    Element** element;
+
+    static void run(const Event&, void* userdata)
+    {
+        DeleteElementCallback* state = static_cast<DeleteElementCallback*>(userdata);
+        delete *state->element;
+        *state->element = nullptr;
+    }
+};
+
+class UpdateProbe : public Element
+{
+public:
+    UpdateProbe(Environment* gui, Element* parent, int* updates)
+        : Element(gui, parent, -1, IntRect(0, 0, 1, 1)), mUpdates(updates) {}
+
+    void update(float) override { ++*mUpdates; }
+
+private:
+    int* mUpdates;
+};
+}
+
+void testElementLifetimeAndDispatchSafety(Environment& gui)
+{
+    std::printf("-- element lifetime + callback dispatch safety --\n");
+
+    Element* container = new Element(&gui, gui.getRoot(), 1100, IntRect(280, 200, 30, 30));
+    Button* child = gui.addButton(IntRect(0, 0, 20, 20), container, 1101, "X");
+    gui.getRoot()->bringToFront(container);
+    gui.setFocus(child);
+    gui.onMouseMove(285, 205);
+    check(gui.getFocus() == child && gui.getHovered() == child,
+          "test child owns focus and hover before its subtree is deleted");
+    delete container;
+    check(gui.getFocus() == nullptr, "deleting a focused subtree clears Environment focus");
+    check(gui.getHovered() == nullptr, "deleting a hovered subtree clears Environment hover");
+
+    Button* source = gui.addButton(IntRect(280, 200, 30, 20), nullptr, 1102, "C");
+    RegisteringCallback registering{&gui, 0, 0};
+    gui.on(1102, EventType::ButtonClicked, &RegisteringCallback::first, &registering);
+    Event evt;
+    evt.type = EventType::ButtonClicked;
+    evt.caller = source;
+    gui.onGuiEvent(evt);
+    check(registering.firstCount == 1 && registering.addedCount == 0,
+          "a callback registered during dispatch starts with the next event");
+    gui.onGuiEvent(evt);
+    check(registering.firstCount == 2 && registering.addedCount == 1,
+          "callback storage remains valid when registration grows it during dispatch");
+
+    Button* doomed = gui.addButton(IntRect(280, 225, 30, 15), nullptr, 1103, "D");
+    int callbackAfterDelete = 0;
+    gui.setFocus(doomed);
+    gui.on(1103, EventType::ButtonClicked, &DeleteCallerCallback::run);
+    gui.on(1103, EventType::ButtonClicked, &ClickCounter::run, &callbackAfterDelete);
+    Event deleteEvt;
+    deleteEvt.type = EventType::ButtonClicked;
+    deleteEvt.caller = doomed;
+    gui.onGuiEvent(deleteEvt);
+    check(gui.getFocus() == nullptr, "deleting an event caller from its callback clears focus");
+    check(callbackAfterDelete == 0, "dispatch stops before passing a dangling caller to another callback");
+}
+
+void testHitTestingRespectsClipping(Environment& gui)
+{
+    std::printf("-- hit-testing respects clipping --\n");
+
+    Element* clipParent = new Element(&gui, gui.getRoot(), 1110, IntRect(250, 180, 20, 20));
+    Button* overflow = gui.addButton(IntRect(15, 0, 20, 20), clipParent, 1111, "X");
+    gui.getRoot()->bringToFront(clipParent);
+    int clicks = 0;
+    gui.on(1111, EventType::ButtonClicked, &ClickCounter::run, &clicks);
+
+    gui.onMousePressed(275, 190, 0);  // inside child rect, outside parent clip
+    gui.onMouseReleased(275, 190, 0);
+    check(clicks == 0, "the invisible overflow of a clipped child is not clickable");
+
+    gui.onMousePressed(267, 190, 0);  // inside the child's visible 5px strip
+    gui.onMouseReleased(267, 190, 0);
+    check(clicks == 1, "the visible part of a clipped child remains clickable");
+
+    delete clipParent;
+    (void)overflow;
+}
+
+void testUpdateAllowsChildRemoval(Environment& gui)
+{
+    std::printf("-- update traversal tolerates child removal --\n");
+
+    Timer* timer = gui.addTimer(IntRect(0, 0, 1, 1), nullptr, 1120);
+    int probeUpdates = 0;
+    Element* probe = new UpdateProbe(&gui, gui.getRoot(), &probeUpdates);
+    DeleteElementCallback state{&probe};
+    gui.on(1120, EventType::TimerFinished, &DeleteElementCallback::run, &state);
+
+    timer->setMode(TimerMode::Countdown);
+    timer->setDuration(0.01f);
+    timer->reset();
+    timer->start();
+    gui.update(1.0f);
+
+    check(probe == nullptr, "a Timer callback can remove a later sibling during update");
+    check(probeUpdates == 0, "a child removed during update is not visited through a stale snapshot pointer");
+}
+
+void testScrollbarSmallGeometryAndResize(Environment& gui)
+{
+    std::printf("-- ScrollBar small geometry + resize --\n");
+
+    ScrollBar* bar = gui.addScrollBar(IntRect(200, 200, 10, 10), true, nullptr, 1130);
+    bar->setRange(10, 0);
+    check(bar->getMin() == 10 && bar->getMax() == 10,
+          "an inverted ScrollBar range is normalized to a safe empty range");
+
+    // Width equals one arrow button, leaving a negative logical track in
+    // the old implementation. Press/move must not divide by zero.
+    gui.getRoot()->bringToFront(bar);
+    gui.onMousePressed(205, 205, 0);
+    gui.onMouseMove(209, 205);
+    gui.onMouseReleased(209, 205, 0);
+    check(bar->getPos() == 10, "a too-small ScrollBar remains stable during pointer input");
+
+    bar->setRelativeRect(IntRect(100, 100, 100, 12));
+    bool buttonsFollowResize = true;
+    for (Element* child : bar->getChildren())
+    {
+        if (child->getId() == ScrollBar::UpButtonId)
+            buttonsFollowResize = buttonsFollowResize && child->getRelativeRect().x == 0;
+        if (child->getId() == ScrollBar::DownButtonId)
+            buttonsFollowResize = buttonsFollowResize && child->getRelativeRect().x == 88;
+    }
+    check(buttonsFollowResize, "ScrollBar arrow buttons follow the resized track");
+}
+
+void testCircularDialStepClamping(Environment& gui)
+{
+    std::printf("-- CircularDial step clamping --\n");
+
+    CircularDial* dial = gui.addCircularDial(IntRect(0, 0, 40, 40), nullptr, 1140);
+    dial->setRange(0.0f, 10.0f);
+    dial->setStep(6.0f);
+    dial->setValue(10.0f);
+    check(dial->getValue() == 10.0f, "step snapping cannot push CircularDial above its maximum");
+
+    dial->setRange(5.0f, 15.0f);
+    dial->setStep(2.0f);
+    dial->setValue(7.1f);
+    check(dial->getValue() == 7.0f, "CircularDial steps are anchored at the range minimum");
 }
 
 // -- Clicking anywhere inside a Window - not just dragging its title bar -
@@ -1557,6 +1733,11 @@ int main()
     }
 
     testAlignTextX();
+    testElementLifetimeAndDispatchSafety(gui);
+    testHitTestingRespectsClipping(gui);
+    testUpdateAllowsChildRemoval(gui);
+    testScrollbarSmallGeometryAndResize(gui);
+    testCircularDialStepClamping(gui);
     testGetElementById(gui);
     testElementType(gui);
     testFontSizeScaling(gui);

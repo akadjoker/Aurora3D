@@ -17,10 +17,11 @@ public:
 
     virtual void draw() override;
     virtual bool onEvent(const Event& event) override;
+    virtual void setRelativeRect(const IntRect& rect) override;
 
-    void setMin(int minVal) { mMin = minVal; clampPos(); }
-    void setMax(int maxVal) { mMax = maxVal; clampPos(); }
-    void setRange(int minVal, int maxVal) { mMin = minVal; mMax = maxVal; clampPos(); }
+    void setMin(int minVal) { setRange(minVal, mMax); }
+    void setMax(int maxVal) { setRange(mMin, maxVal); }
+    void setRange(int minVal, int maxVal);
 
     int getMin() const { return mMin; }
     int getMax() const { return mMax; }

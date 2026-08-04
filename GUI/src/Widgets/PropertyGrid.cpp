@@ -224,7 +224,10 @@ bool PropertyGrid::isValidProperty(int handle) const
 
 PropertyGrid::PropertyType PropertyGrid::getPropertyType(int handle) const
 {
-    return mRows[handle].type;
+    // Keep this query as safe as the other handle-based getters. There is
+    // no Invalid enum value for compatibility, so Bool is the neutral
+    // fallback; callers can use isValidProperty() to distinguish it.
+    return isValidProperty(handle) ? mRows[handle].type : PropertyType::Bool;
 }
 
 const std::string& PropertyGrid::getPropertyName(int handle) const

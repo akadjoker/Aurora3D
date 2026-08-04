@@ -52,8 +52,7 @@ void CircularDial::setAngleRange(float startAngle, float endAngle)
 
 void CircularDial::setValue(float value)
 {
-    mValue = Clamp(value, mMinValue, mMaxValue);
-    mValue = snapToStep(mValue);
+    mValue = Clamp(snapToStep(value), mMinValue, mMaxValue);
 }
 
 float CircularDial::valueToFraction(float value) const
@@ -99,8 +98,11 @@ float CircularDial::snapToStep(float value) const
 {
     if (mStep <= 0.0f)
         return value;
-    float steps = std::round(value / mStep);
-    return steps * mStep;
+    // Steps are anchored at the range minimum, not at zero. Clamp happens
+    // in setValue() after snapping because the nearest step can lie just
+    // beyond a range endpoint (e.g. 0..10 with step 6).
+    float steps = std::round((value - mMinValue) / mStep);
+    return mMinValue + steps * mStep;
 }
 
 bool CircularDial::onEvent(const Event& event)

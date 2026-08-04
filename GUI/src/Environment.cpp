@@ -507,6 +507,13 @@ Element* Environment::getElementAt(int x, int y, Element* root)
     if (!root || !root->isVisible() || !root->isEnabled())
         return nullptr;
 
+    // Drawing is clipped against this same rectangle. Without applying it
+    // to hit-testing too, an overflowing child remains clickable in the
+    // invisible part outside its parent. Not-clipped popups already have
+    // their clipping rect set to their complete absolute rect.
+    if (root != mRoot && !UI::isPointInside(root->getAbsoluteClippingRect(), x, y))
+        return nullptr;
+
     // Traverse children in reverse (top-most first)
     const std::vector<Element*>& children = root->getChildren();
     for (auto it = children.rbegin(); it != children.rend(); ++it)
@@ -529,23 +536,34 @@ bool Environment::setFocus(Element* element)
 
     Element* oldFocus = mFocus;
 
-    if (mFocus)
+    // Publish the transition before notifying the old element. FocusLost
+    // handlers are allowed to close/delete editors and popups; leaving the
+    // old pointer in mFocus makes removeFocus() recursively notify an object
+    // that is already being closed.
+    mFocus = nullptr;
+
+    if (oldFocus)
     {
         Event evt;
         evt.type = EventType::ElementFocusLost;
-        evt.caller = mFocus;
+        evt.caller = oldFocus;
         evt.related = element;
-        mFocus->onEvent(evt);
+        oldFocus->onEvent(evt);
     }
 
-    mFocus = element;
+    // A FocusLost handler may deliberately choose a different focus. Do
+    // not overwrite that nested decision. Also reject a requested element
+    // that was deleted by the handler while the event was in flight.
+    if (mFocus)
+        return true;
+    mFocus = containsElement(element) ? element : nullptr;
 
     if (mFocus)
     {
         Event evt;
         evt.type = EventType::ElementFocused;
         evt.caller = mFocus;
-        evt.related = oldFocus;
+        evt.related = containsElement(oldFocus) ? oldFocus : nullptr;
         mFocus->onEvent(evt);
     }
 
@@ -621,16 +639,56 @@ bool Environment::dispatchCallbacks(const Event& event)
     int id = event.caller ? event.caller->getId() : -1;
     if (id >= 0)
     {
-        for (const CallbackEntry& entry : mCallbacks)
+        // A callback may register another callback, which can reallocate
+        // mCallbacks. New registrations start with the next event.
+        const std::vector<CallbackEntry> callbacks = mCallbacks;
+        for (const CallbackEntry& entry : callbacks)
         {
             if (entry.id == id && entry.type == event.type)
             {
                 entry.callback(event, entry.userdata);
                 handled = true;
+
+                // A callback is also allowed to remove the caller. Do not
+                // pass a dangling event.caller to subsequent callbacks.
+                if (event.caller && !containsElement(event.caller))
+                    break;
             }
         }
     }
     return handled;
+}
+
+bool Environment::containsElement(const Element* element) const
+{
+    if (!element || !mRoot)
+        return false;
+
+    std::vector<const Element*> stack;
+    stack.push_back(mRoot);
+    while (!stack.empty())
+    {
+        const Element* current = stack.back();
+        stack.pop_back();
+        if (current == element)
+            return true;
+        for (Element* child : current->getChildren())
+            stack.push_back(child);
+    }
+    return false;
+}
+
+void Environment::onElementDestroyed(Element* element)
+{
+    // Destruction must not emit focus/hover events: virtual dispatch is no
+    // longer safe once a derived destructor has started. Just invalidate
+    // the environment's non-owning references.
+    if (mFocus == element)
+        mFocus = nullptr;
+    if (mHovered == element)
+        mHovered = nullptr;
+    if (mSuppressReleaseFor == element)
+        mSuppressReleaseFor = nullptr;
 }
 
 void Environment::on(int id, EventType type, EventCallback callback, void* userdata)

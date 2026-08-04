@@ -220,7 +220,11 @@ public:
     void refreshDockedPanelInsets();
 
 private:
+    friend class Element;
+
     Element* getElementAt(int x, int y, Element* root);
+    bool containsElement(const Element* element) const;
+    void onElementDestroyed(Element* element);
     Element* getLogicalHovered(Element* element) const;
     void sendHoverLeave(Element* element);
     void sendHoverEnter(Element* element);
