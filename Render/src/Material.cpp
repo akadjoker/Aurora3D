@@ -78,8 +78,8 @@ void Pass::setTextureUnitTexture(unsigned short unit, Texture* texture)
 
 Technique* Material::createTechnique()
 {
-    Technique* existing = getTechnique(Technique::SCHEME_DEFAULT, false);
-    return existing ? existing : createTechnique(Technique::SCHEME_DEFAULT);
+    Technique* existing = getTechnique(Technique::SCHEME_FORWARD, false);
+    return existing ? existing : createTechnique(Technique::SCHEME_FORWARD);
 }
 
 Technique* Material::createTechnique(Technique::Scheme scheme, const std::string& name)
@@ -97,9 +97,7 @@ Technique* Material::createTechnique(Technique::Scheme scheme, const std::string
 
 Technique* Material::getTechnique() const
 {
-    Technique* technique = getTechnique(Technique::SCHEME_DEFAULT, false);
-    if (technique) return technique;
-    return mTechniques.empty() ? nullptr : mTechniques.front();
+    return getTechnique(Technique::SCHEME_FORWARD, false);
 }
 
 Technique* Material::getTechnique(Technique::Scheme scheme, bool fallbackToDefault) const

@@ -406,7 +406,7 @@ Material* MaterialSerializer::load(const std::string& path)
     mat->setCastShadows(root.value("cast_shadows", true));
     mat->setReceiveShadows(root.value("receive_shadows", true));
     // A new-format material contains one or more schemed techniques. Legacy
-    // assets keep their top-level passes array and load as SCHEME_DEFAULT.
+    // scene materials with top-level passes are migrated to Forward.
     if (root.contains("techniques") && root["techniques"].is_array())
     {
         if (root["techniques"].empty())
@@ -464,7 +464,7 @@ Material* MaterialSerializer::load(const std::string& path)
             return nullptr;
         }
 
-        Technique* technique = mat->createTechnique();
+        Technique* technique = mat->createTechnique(Technique::SCHEME_FORWARD);
         for (const auto& pj : root["passes"])
         {
             if (!loadPass(technique, pj))
@@ -487,7 +487,7 @@ bool MaterialSerializer::save(const Material& material, const std::string& path)
 
     const std::vector<Technique*>& techniques = material.getTechniques();
     const bool legacyShape = techniques.size() == 1 && techniques.front() &&
-        techniques.front()->getScheme() == Technique::SCHEME_DEFAULT &&
+        techniques.front()->getScheme() == Technique::SCHEME_FORWARD &&
         techniques.front()->getName().empty();
 
     if (legacyShape)

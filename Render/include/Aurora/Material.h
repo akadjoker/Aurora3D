@@ -298,21 +298,18 @@ public:
     // Release GL objects held by this material (memory freed in destructor).
     void release();
 
-    // Compatibility entry point: creates the default technique used by old
-    // materials and demos. Repeated calls return the same default technique
-    // instead of leaking/replacing the previous one.
+    // Convenience entry point for regular scene materials. It creates the
+    // forward technique; pipeline-specific code should pass a scheme.
     Technique* createTechnique();
     Technique* createTechnique(Technique::Scheme scheme, const std::string& name = std::string());
 
-    // getTechnique() preserves the original API and returns the default
-    // technique (or the first available one for a new-format material that
-    // intentionally has no default). Scheme selection optionally falls back
-    // to the default, which is useful while loading legacy assets.
+    // getTechnique() selects Forward. Scheme lookup is strict by default: a
+    // G-buffer pass must never execute a Forward/default shader by accident.
     Technique* getTechnique() const;
-    Technique* getTechnique(Technique::Scheme scheme, bool fallbackToDefault = true) const;
+    Technique* getTechnique(Technique::Scheme scheme, bool fallbackToDefault = false) const;
     const std::vector<Technique*>& getTechniques() const { return mTechniques; }
-    Pass* getBestPass(Technique::Scheme scheme = Technique::SCHEME_DEFAULT,
-                      bool fallbackToDefault = true) const;
+    Pass* getBestPass(Technique::Scheme scheme = Technique::SCHEME_FORWARD,
+                      bool fallbackToDefault = false) const;
 
     // Deep copy this material (all techniques/passes) under newName.
     Material* clone(const std::string& newName) const;

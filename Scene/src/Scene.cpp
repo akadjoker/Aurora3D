@@ -322,7 +322,7 @@ namespace Aurora
 
                 // A material's first pass having blending enabled is this engine's
                 // convention for "transparent" (see RenderQueue.h).
-                Technique* forwardTechnique = mat->getTechnique(Technique::SCHEME_FORWARD);
+                Technique* forwardTechnique = mat->getTechnique(Technique::SCHEME_FORWARD, false);
                 if (!forwardTechnique)
                     continue;
                 const std::vector<Pass *> &passes = forwardTechnique->getPasses();

@@ -8,7 +8,7 @@ that consumes it. A single material may provide one technique for each scheme:
 - `depth_only` for depth pre-passes;
 - `shadow` for shadow-map rendering;
 - `picking` for editor object IDs;
-- `default` for legacy assets and generic passes.
+- `default` only for generic internal passes that do not belong to a scene pipeline.
 
 There is one technique per scheme. This keeps selection deterministic. If the
 engine later needs hardware or quality variants, that selection must be added
@@ -16,8 +16,8 @@ explicitly instead of depending on declaration order.
 
 ## JSON format
 
-Legacy files with a top-level `passes` array remain supported and are loaded as
-a `default` technique. Multi-pipeline materials use `techniques`:
+Legacy scene files with a top-level `passes` array are migrated to a `forward`
+technique. Multi-pipeline materials use `techniques`:
 
 ```json
 {
@@ -50,6 +50,5 @@ a `default` technique. Multi-pipeline materials use `techniques`:
 ```
 
 The forward renderer asks for `SCHEME_FORWARD`; the deferred geometry pass asks
-for `SCHEME_GBUFFER`. During migration both may fall back to a legacy default
-technique. A strict lookup passes `fallbackToDefault = false`, preventing an
-incompatible shader from being executed in the wrong render pass.
+for `SCHEME_GBUFFER`. Both lookups are strict. A missing technique skips that
+draw instead of executing an incompatible shader in the wrong render pass.

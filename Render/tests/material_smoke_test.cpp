@@ -18,19 +18,18 @@ void check(bool condition, const char* message)
     ++gFailures;
 }
 
-void testLegacyDefaultTechnique()
+void testForwardConvenienceTechnique()
 {
-    std::printf("-- legacy default technique --\n");
-    Material material("legacy");
+    std::printf("-- forward convenience technique --\n");
+    Material material("forward");
     Technique* first = material.createTechnique();
     Technique* second = material.createTechnique();
     first->createPass();
 
-    check(first == second, "repeated legacy creation preserves the technique");
-    check(material.getTechniques().size() == 1, "legacy API does not leak techniques");
-    check(material.getTechnique() == first, "legacy lookup returns the default technique");
-    check(material.getTechnique(Technique::SCHEME_FORWARD) == first,
-          "legacy default is a forward-compatible fallback");
+    check(first == second, "repeated convenience creation preserves the technique");
+    check(material.getTechniques().size() == 1, "convenience API does not leak techniques");
+    check(first->getScheme() == Technique::SCHEME_FORWARD, "regular materials are Forward");
+    check(material.getTechnique() == first, "unqualified lookup selects Forward");
 }
 
 void testSchemedTechniques()
@@ -54,6 +53,8 @@ void testSchemedTechniques()
           "G-buffer selection is exact");
     check(material.getTechnique(Technique::SCHEME_DEPTH_ONLY, false) == nullptr,
           "strict selection does not execute an incompatible technique");
+    check(material.getTechnique(Technique::SCHEME_DEPTH_ONLY) == nullptr,
+          "strict selection is the default contract");
     check(material.getBestPass(Technique::SCHEME_FORWARD, false) == forwardPass,
           "best pass is selected from the requested scheme");
 }
@@ -97,7 +98,7 @@ void testManagerIdentity()
 
 int main()
 {
-    testLegacyDefaultTechnique();
+    testForwardConvenienceTechnique();
     testSchemedTechniques();
     testClonePreservesSchemes();
     testManagerIdentity();

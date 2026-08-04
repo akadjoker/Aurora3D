@@ -632,7 +632,7 @@ void RenderSystem::renderQueue(RenderQueue& queue)
 
 void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material)
 {
-    renderSubMesh(subMesh, material, Technique::SCHEME_DEFAULT, true);
+    renderSubMesh(subMesh, material, Technique::SCHEME_FORWARD, false);
 }
 
 void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material,
@@ -712,7 +712,7 @@ void RenderSystem::renderSubMeshInstanced(SubMesh* subMesh, Material* material,
     HardwareVertexBuffer* instanceBuffer, size_t instanceCount)
 {
     renderSubMeshInstanced(subMesh, material, instanceBuffer, instanceCount,
-                           Technique::SCHEME_DEFAULT, true);
+                           Technique::SCHEME_FORWARD, false);
 }
 
 void RenderSystem::renderSubMeshInstanced(SubMesh* subMesh, Material* material,
