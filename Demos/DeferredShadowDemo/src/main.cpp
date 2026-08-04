@@ -106,11 +106,28 @@ int main(int, char**)
         Vec3(0.48f, 0.20f, 0.72f), Vec3(0.12f, 0.62f, 0.66f),
         Vec3(0.72f, 0.26f, 0.48f), Vec3(0.62f, 0.62f, 0.68f)
     };
+    const float boxMetallic[] = { 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.85f, 0.0f, 0.3f };
+    const float boxRoughness[] = { 0.18f, 0.35f, 0.75f, 0.12f, 0.32f, 0.65f, 0.5f, 0.25f };
+    const Vec3 boxEmissive[] = {
+        Vec3(0.0f), Vec3(0.0f), Vec3(0.0f), Vec3(0.0f),
+        Vec3(0.0f), Vec3(0.0f, 2.4f, 3.2f), Vec3(3.0f, 0.2f, 0.8f), Vec3(0.0f)
+    };
+    const auto setPBRConstants = [&](Pass* pass, size_t index)
+    {
+        GpuProgramParameters* params = pass->getFragmentProgramParameters();
+        params->setNamedConstant("uMetallic", boxMetallic[index]);
+        params->setNamedConstant("uRoughness", boxRoughness[index]);
+        params->setNamedConstant("uAO", 1.0f);
+        params->setNamedConstant("uEmissive", boxEmissive[index].x,
+            boxEmissive[index].y, boxEmissive[index].z);
+    };
     std::vector<Material*> boxMaterials;
     litPass->getFragmentProgramParameters()->setNamedConstant(
         "uColor", boxColours[0].x, boxColours[0].y, boxColours[0].z);
     litGBufferPass->getFragmentProgramParameters()->setNamedConstant(
         "uAlbedo", boxColours[0].x, boxColours[0].y, boxColours[0].z);
+    setPBRConstants(litPass, 0);
+    setPBRConstants(litGBufferPass, 0);
     boxMaterials.push_back(litMat);
     for (size_t i = 1; i < sizeof(boxColours) / sizeof(boxColours[0]); ++i)
     {
@@ -123,6 +140,8 @@ int main(int, char**)
             "uColor", boxColours[i].x, boxColours[i].y, boxColours[i].z);
         gbufferVariant->getFragmentProgramParameters()->setNamedConstant(
             "uAlbedo", boxColours[i].x, boxColours[i].y, boxColours[i].z);
+        setPBRConstants(forwardVariant, i);
+        setPBRConstants(gbufferVariant, i);
         boxMaterials.push_back(variant);
     }
 
@@ -142,6 +161,14 @@ int main(int, char**)
     groundGBufferPass->setDepthCheck(true);
     groundGBufferPass->setCullingMode(CULL_CLOCKWISE);
     groundGBufferPass->getFragmentProgramParameters()->setNamedConstant("uAlbedo", 0.34f, 0.38f, 0.31f);
+    groundPass->getFragmentProgramParameters()->setNamedConstant("uMetallic", 0.0f);
+    groundPass->getFragmentProgramParameters()->setNamedConstant("uRoughness", 0.9f);
+    groundPass->getFragmentProgramParameters()->setNamedConstant("uAO", 1.0f);
+    groundPass->getFragmentProgramParameters()->setNamedConstant("uEmissive", 0.0f, 0.0f, 0.0f);
+    groundGBufferPass->getFragmentProgramParameters()->setNamedConstant("uMetallic", 0.0f);
+    groundGBufferPass->getFragmentProgramParameters()->setNamedConstant("uRoughness", 0.9f);
+    groundGBufferPass->getFragmentProgramParameters()->setNamedConstant("uAO", 1.0f);
+    groundGBufferPass->getFragmentProgramParameters()->setNamedConstant("uEmissive", 0.0f, 0.0f, 0.0f);
     groundMat->setCastShadows(false);
 
     Material* casterMat = MaterialManager::getSingleton().create("CSMCaster");
@@ -205,7 +232,9 @@ int main(int, char**)
         GameObject* lightGo = scene.create(name);
         Light& light = lightGo->addComponent<LightComponent>(LT_POINT)->getLight();
         float phase = TwoPi * i / 6.0f;
-        const float effectEnergy = 0.28f;
+        // PBR radiance is intentionally HDR. ACES maps this back to display
+        // range after inverse-square/range attenuation and the BRDF's 1/pi.
+        const float effectEnergy = 14.0f;
         light.setDiffuseColour(
             effectEnergy * (0.5f + 0.5f * std::cos(phase)),
             effectEnergy * (0.5f + 0.5f * std::cos(phase + TwoPi / 3.0f)),
@@ -214,7 +243,7 @@ int main(int, char**)
         pointLightObjects.push_back(lightGo);
     }
 
-    scene.getSunLight().setDiffuseColour(0.72f, 0.69f, 0.62f);
+    scene.getSunLight().setDiffuseColour(3.2f, 3.0f, 2.7f);
     scene.setAmbientColour(Vec3(0.035f, 0.04f, 0.05f));
 
     DeferredPipeline* deferred = new DeferredPipeline();

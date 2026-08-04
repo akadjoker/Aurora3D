@@ -80,6 +80,9 @@ public:
     // Raw G-buffer albedo, pre-lighting - mainly a debugging aid (visualize
     // geometry-pass coverage without any lighting in the way).
     Texture* getAlbedoTexture() const;
+    // Raw emissive.rgb + AO G-buffer attachment for material-editor and
+    // renderer diagnostics.
+    Texture* getMaterialTexture() const;
 
 private:
     GBuffer* mGBuffer;

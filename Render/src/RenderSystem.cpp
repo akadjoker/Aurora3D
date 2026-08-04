@@ -376,8 +376,12 @@ void RenderSystem::applyPass(Pass* pass)
     }
 
     // Bind textures and set sampler uniforms
+    bool haveColorTex = false;
     bool haveNormalTex = false;
     bool haveSpecularTex = false;
+    bool haveMetallicRoughnessTex = false;
+    bool haveAOTex = false;
+    bool haveEmissiveTex = false;
     for (const auto& tu : pass->getTextureUnits())
     {
         Texture* tex = tu.activeTexture();
@@ -385,23 +389,30 @@ void RenderSystem::applyPass(Pass* pass)
         {
             mStateCache->bindGLTexture(tex->getType(), tu.unit, tex->getHandle());
             mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation(tu.samplerName), tu.unit);
-            if (tu.samplerName == "uNormalTex") haveNormalTex = true;
+            if (tu.samplerName == "uColorTex") haveColorTex = true;
+            else if (tu.samplerName == "uNormalTex") haveNormalTex = true;
             else if (tu.samplerName == "uSpecularTex") haveSpecularTex = true;
+            else if (tu.samplerName == "uMetallicRoughnessTex") haveMetallicRoughnessTex = true;
+            else if (tu.samplerName == "uAOTex") haveAOTex = true;
+            else if (tu.samplerName == "uEmissiveTex") haveEmissiveTex = true;
         }
     }
 
-    // uUseNormalTex/uUseSpecularTex: inferred straight from whether this
-    // Pass declared a texture unit with that sampler name (see
-    // Material::addTextureUnit callers) - same cheap "cached uniform-
-    // location lookup, no-op if the shader doesn't declare it" pattern as
-    // uUseSkinning, and deliberately NOT something the demo has to remember
-    // to set every frame (uColor/uUseColorTex still work that way, but that
-    // meant every demo using csm_scene had to repeat the same 2 lines -
-    // not repeating that mistake for normal/specular maps).
+    // Material texture-presence flags are inferred from sampler bindings.
+    // This keeps Forward and G-buffer techniques on the same contract and
+    // avoids stale per-material booleans when tools swap maps at runtime.
+    GLint useColorLoc = mBoundProgram->getUniformLocation("uUseColorTex");
+    if (useColorLoc >= 0) mBoundProgram->setUniform1f(useColorLoc, haveColorTex ? 1.0f : 0.0f);
     GLint useNormalLoc = mBoundProgram->getUniformLocation("uUseNormalTex");
     if (useNormalLoc >= 0) mBoundProgram->setUniform1f(useNormalLoc, haveNormalTex ? 1.0f : 0.0f);
     GLint useSpecLoc = mBoundProgram->getUniformLocation("uUseSpecularTex");
     if (useSpecLoc >= 0) mBoundProgram->setUniform1f(useSpecLoc, haveSpecularTex ? 1.0f : 0.0f);
+    GLint useMRLoc = mBoundProgram->getUniformLocation("uUseMetallicRoughnessTex");
+    if (useMRLoc >= 0) mBoundProgram->setUniform1f(useMRLoc, haveMetallicRoughnessTex ? 1.0f : 0.0f);
+    GLint useAOLoc = mBoundProgram->getUniformLocation("uUseAOTex");
+    if (useAOLoc >= 0) mBoundProgram->setUniform1f(useAOLoc, haveAOTex ? 1.0f : 0.0f);
+    GLint useEmissiveLoc = mBoundProgram->getUniformLocation("uUseEmissiveTex");
+    if (useEmissiveLoc >= 0) mBoundProgram->setUniform1f(useEmissiveLoc, haveEmissiveTex ? 1.0f : 0.0f);
 
     // Apply material-level parameters (uLightDir, uTime, etc.)
     mBoundProgram->bindParameters(*pass->getVertexProgramParameters());

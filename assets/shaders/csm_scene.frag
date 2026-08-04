@@ -1,4 +1,5 @@
 #pragma include "shaders/shadow_csm.glsl"
+#pragma include "shaders/pbr_brdf.glsl"
 #pragma include "shaders/forward_lighting.glsl"
 
 in vec3 vWorldPos;
@@ -17,6 +18,16 @@ uniform sampler2D uNormalTex;
 uniform float uUseNormalTex;
 uniform sampler2D uSpecularTex;
 uniform float uUseSpecularTex;
+uniform sampler2D uMetallicRoughnessTex;
+uniform float uUseMetallicRoughnessTex;
+uniform sampler2D uAOTex;
+uniform float uUseAOTex;
+uniform sampler2D uEmissiveTex;
+uniform float uUseEmissiveTex;
+uniform float uMetallic;
+uniform float uRoughness;
+uniform float uAO;
+uniform vec3 uEmissive;
 uniform vec3 uLightDir;    // sun direction the light travels, normalized - shadowed via Aurora_SampleCSM
 uniform vec3 uSunColour;
 uniform vec3 uAmbient;
@@ -73,23 +84,37 @@ void main()
     if (uUseColorTex > 0.5)
         baseColour *= texture(uColorTex, vUV).rgb;
 
-    float specStrength = uUseSpecularTex > 0.5 ? texture(uSpecularTex, vUV).r : 1.0;
+    float metallic = clamp(uMetallic, 0.0, 1.0);
+    float roughness = clamp(uRoughness, 0.045, 1.0);
+    if (uUseMetallicRoughnessTex > 0.5)
+    {
+        vec3 mr = texture(uMetallicRoughnessTex, vUV).rgb;
+        roughness = clamp(roughness * mr.g, 0.045, 1.0);
+        metallic = clamp(metallic * mr.b, 0.0, 1.0);
+    }
+    else if (uUseSpecularTex > 0.5)
+        roughness = clamp(1.0 - texture(uSpecularTex, vUV).r, 0.045, 1.0);
 
-    float ndotl = max(dot(n, -l), 0.0);
+    float ao = clamp(uAO * (uUseAOTex > 0.5 ? texture(uAOTex, vUV).r : 1.0), 0.0, 1.0);
+    vec3 emissive = max(uEmissive, vec3(0.0)) *
+        (uUseEmissiveTex > 0.5 ? texture(uEmissiveTex, vUV).rgb : vec3(1.0));
+
     float shadow = Aurora_SampleCSM(vWorldPos, n, l, vViewDepth);
 
-    vec3 ambient = baseColour * uAmbient;
-    vec3 diffuse = baseColour * uSunColour * ndotl * shadow;
+    vec3 viewDir = normalize(uCameraPosition - vWorldPos);
+    vec3 sun = Aurora_EvaluateDirectPBR(baseColour, metallic, roughness,
+        n, viewDir, -l, uSunColour) * shadow;
+    vec3 ambient = baseColour * uAmbient * ao;
 
     // Every other light in the scene (point/spot LightComponents), already
     // culled to the ones that actually matter to this object on the CPU
     // (Scene::queueEntry -> LightCuller.h) - unshadowed, same as the old
     // hand-rolled "fill light" this replaces, but now a real Light instead
     // of one hardcoded uniform per demo.
-    vec3 viewDir = normalize(uCameraPosition - vWorldPos);
-    vec3 dynamicLights = Aurora_EvaluateLights(vWorldPos, n, viewDir, baseColour, specStrength);
+    vec3 dynamicLights = Aurora_EvaluateLights(vWorldPos, n, viewDir,
+                                                baseColour, metallic, roughness);
 
-    vec3 litColour = ambient + diffuse + dynamicLights;
+    vec3 litColour = ambient + sun + dynamicLights + emissive;
 
     if (uDebugShowCascades > 0.5)
     {

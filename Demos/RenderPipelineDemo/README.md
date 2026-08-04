@@ -11,6 +11,10 @@ Both pipelines render the same `RenderQueue`; the demo never swaps material
 objects. Press `T` to switch between Forward and Deferred. Use WASD plus Q/E
 to move and hold the camera look button to rotate the view.
 
+Both techniques use the same metallic/roughness Cook-Torrance GGX BRDF. The
+deferred path writes three explicit PBR MRT attachments rather than deriving
+surface properties from light colour.
+
 Build and run from the repository root:
 
 ```sh

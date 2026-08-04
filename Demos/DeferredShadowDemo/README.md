@@ -10,6 +10,10 @@ Validates the shared cascaded-shadow path in deferred rendering.
 - Materials carry both Forward and strict G-buffer techniques.
 - Eight cloned material variants prove that both techniques preserve distinct
   surface albedos instead of relying on coloured lights to tint grey objects.
+- Forward and Deferred share a Cook-Torrance GGX metallic/roughness BRDF.
+- The grid covers dielectric, metal, glossy, rough and HDR-emissive surfaces.
+- The PBR G-buffer stores albedo+metallic, normal+roughness and emissive+AO
+  in three explicit MRT attachments; CSM remains directional-sun only.
 
 Controls:
 

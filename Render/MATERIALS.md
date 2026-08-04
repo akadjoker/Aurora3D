@@ -52,3 +52,25 @@ technique. Multi-pipeline materials use `techniques`:
 The forward renderer asks for `SCHEME_FORWARD`; the deferred geometry pass asks
 for `SCHEME_GBUFFER`. Both lookups are strict. A missing technique skips that
 draw instead of executing an incompatible shader in the wrong render pass.
+
+## PBR surface contract
+
+The built-in PBR shaders use the metallic/roughness workflow. Forward and
+G-buffer techniques of the same material must provide the same named values:
+
+- `uAlbedo`/`uColor`: linear base colour;
+- `uMetallic`: `0` for dielectrics, `1` for metals;
+- `uRoughness`: perceptual roughness clamped to at least `0.045`;
+- `uAO`: ambient-occlusion multiplier (direct light is unaffected);
+- `uEmissive`: linear HDR emission colour.
+
+Optional texture samplers use `uColorTex`, `uNormalTex`,
+`uMetallicRoughnessTex` (G=roughness, B=metallic), `uAOTex` (R), and
+`uEmissiveTex` (RGB). `RenderSystem` derives every matching `uUse*Tex` flag
+from the pass bindings, so tools only add/remove texture units.
+
+Named constants already round-trip through `MaterialSerializer`, so these
+properties require no special JSON schema. Deferred stores them as three MRTs:
+`albedo.rgb + metallic`, `normal.xyz + roughness`, and
+`emissive.rgb + AO`. Direct lighting uses the same Cook-Torrance GGX BRDF in
+Forward and Deferred; ambient image-based lighting is a later pipeline stage.

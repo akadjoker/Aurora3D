@@ -11,7 +11,8 @@ namespace Aurora
 {
 
 GBuffer::GBuffer(const std::string& name, int width, int height)
-    : RenderTarget(name, width, height), mAlbedo(nullptr), mNormal(nullptr), mDepth(nullptr)
+    : RenderTarget(name, width, height), mAlbedo(nullptr), mNormal(nullptr),
+      mMaterial(nullptr), mDepth(nullptr)
 {
 }
 
@@ -19,6 +20,7 @@ GBuffer::~GBuffer()
 {
     delete mAlbedo;
     delete mNormal;
+    delete mMaterial;
     delete mDepth;
 }
 
@@ -26,6 +28,7 @@ void GBuffer::release()
 {
     if (mAlbedo) mAlbedo->release();
     if (mNormal) mNormal->release();
+    if (mMaterial) mMaterial->release();
     if (mDepth) mDepth->release();
     mFBO.release();
 }
@@ -54,7 +57,15 @@ bool GBuffer::create()
     mNormal->loadFromMemory(mWidth, mHeight, PF_RGBA16F, nullptr);
     mFBO.attachColour(TextureBuffer(mNormal->getHandle(), GL_TEXTURE_2D, 0, mWidth, mHeight), 1);
 
-    mFBO.setDrawBuffers(2);
+    // emissive.rgb + ambient occlusion. 16F keeps emissive HDR so bloom can
+    // react to values above 1.0 without clipping them in the G-buffer.
+    mMaterial = new Texture(mName + "_material", TEX_TYPE_2D);
+    mMaterial->setFilter(TFO_POINT);
+    mMaterial->setAddressMode(TAM_CLAMP);
+    mMaterial->loadFromMemory(mWidth, mHeight, PF_RGBA16F, nullptr);
+    mFBO.attachColour(TextureBuffer(mMaterial->getHandle(), GL_TEXTURE_2D, 0, mWidth, mHeight), 2);
+
+    mFBO.setDrawBuffers(3);
 
     mDepth = new Texture(mName + "_depth", TEX_TYPE_2D);
     mDepth->setFilter(TFO_POINT);

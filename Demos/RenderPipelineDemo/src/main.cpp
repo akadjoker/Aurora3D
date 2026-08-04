@@ -111,7 +111,15 @@ int main(int, char**)
     gbufferPass->setDepthCheck(true);
     gbufferPass->setCullingMode(CULL_CLOCKWISE);
     forwardPass->getFragmentProgramParameters()->setNamedConstant("uAlbedo", 0.52f, 0.58f, 0.68f);
+    forwardPass->getFragmentProgramParameters()->setNamedConstant("uMetallic", 0.15f);
+    forwardPass->getFragmentProgramParameters()->setNamedConstant("uRoughness", 0.35f);
+    forwardPass->getFragmentProgramParameters()->setNamedConstant("uAO", 1.0f);
+    forwardPass->getFragmentProgramParameters()->setNamedConstant("uEmissive", 0.0f, 0.0f, 0.0f);
     gbufferPass->getFragmentProgramParameters()->setNamedConstant("uAlbedo", 0.52f, 0.58f, 0.68f);
+    gbufferPass->getFragmentProgramParameters()->setNamedConstant("uMetallic", 0.15f);
+    gbufferPass->getFragmentProgramParameters()->setNamedConstant("uRoughness", 0.35f);
+    gbufferPass->getFragmentProgramParameters()->setNamedConstant("uAO", 1.0f);
+    gbufferPass->getFragmentProgramParameters()->setNamedConstant("uEmissive", 0.0f, 0.0f, 0.0f);
 
     Scene::MeshManager& meshManager = Scene::MeshManager::getSingleton();
     Mesh* groundMesh = meshManager.createPlane("pipeline_ground", 440.0f, 440.0f);
