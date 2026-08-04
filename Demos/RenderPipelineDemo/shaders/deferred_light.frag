@@ -28,36 +28,26 @@ uniform float uProceduralSkyEnabled;
 vec3 Aurora_ProceduralSky(vec3 ray)
 {
     vec3 toSun = normalize(-uSunDirection);
-    float sunH = toSun.y;
-    float day = smoothstep(-0.08, 0.25, sunH);
-    float dusk = 1.0 - smoothstep(0.08, 0.45, abs(sunH));
+    float sunHeight = toSun.y;
+    float daylight = smoothstep(-0.08, 0.12, sunHeight) * uSunVisible;
+    float skyHeight = clamp(ray.y * 0.5 + 0.5, 0.0, 1.0);
+    float horizon = pow(max(0.0, 1.0 - abs(ray.y)), 3.0);
+    vec3 night = mix(vec3(0.002, 0.004, 0.012), vec3(0.008, 0.014, 0.035), skyHeight);
+    vec3 day = mix(vec3(0.30, 0.16, 0.07), vec3(0.025, 0.12, 0.38), skyHeight);
+    vec3 dusk = vec3(0.42, 0.11, 0.025) * horizon *
+                (1.0 - smoothstep(0.05, 0.45, abs(sunHeight)));
+    vec3 colour = mix(night, day, daylight) + dusk * uSunVisible;
 
-    vec3 zenith = mix(vec3(0.02, 0.03, 0.08), vec3(0.22, 0.45, 0.85), day);
-    vec3 horizon = mix(vec3(0.05, 0.06, 0.10), vec3(0.72, 0.82, 0.92), day);
+    float alignment = dot(ray, toSun);
+    float sunDisc = smoothstep(0.9994, 0.99985, alignment);
+    float sunCore = smoothstep(0.99978, 0.99994, alignment);
+    float sunRing = max(sunDisc - sunCore, 0.0);
+    vec3 sunColour = mix(vec3(1.0, 0.24, 0.055), vec3(1.0, 0.82, 0.58),
+                         smoothstep(0.0, 0.45, sunHeight));
 
-    vec3 flatDir = normalize(vec3(ray.x, 0.0, ray.z + 1e-4));
-    vec3 flatSun = normalize(vec3(toSun.x, 0.0, toSun.z + 1e-4));
-    float towardSun = max(dot(flatDir, flatSun), 0.0);
-    horizon = mix(horizon, vec3(0.98, 0.48, 0.20),
-                  dusk * pow(towardSun, 3.0) * 0.85);
-
-    float h = clamp(ray.y, 0.0, 1.0);
-    vec3 colour = mix(horizon, zenith, pow(h, 0.6));
-    if (ray.y < 0.0)
-        colour = mix(horizon, horizon * 0.55, clamp(-ray.y * 3.0, 0.0, 1.0));
-
-    float sunVis = smoothstep(-0.12, -0.02, sunH) * uSunVisible;
-    float d = dot(ray, toSun);
-    float disc = smoothstep(0.9993, 0.9998, d);
-    float halo = pow(max(d, 0.0), 400.0) * 0.5 +
-                 pow(max(d, 0.0), 32.0) * 0.12;
-    vec3 sunColour = mix(vec3(1.0, 0.45, 0.15), vec3(1.0, 0.98, 0.92),
-                         smoothstep(0.0, 0.35, sunH));
-    // Razor3D writes this sky directly in LDR. Aurora sends it through an
-    // HDR target, exposure and ACES, so preserve the same visible disc/halo
-    // shape with enough radiance to survive tone mapping.
-    const float sunHDRScale = 10.0;
-    colour += sunColour * (disc * 1.2 + halo) * sunVis * sunHDRScale;
+    // Preserve the original bright orange ring, but keep the inner disc at
+    // lower HDR energy so ACES does not crush its changing colour to white.
+    colour += sunColour * (sunRing * 24.0 + sunCore * 4.0) * daylight;
     return colour;
 }
 
