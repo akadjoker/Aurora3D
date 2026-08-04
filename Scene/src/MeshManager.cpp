@@ -2,6 +2,7 @@
 #include "Loaders/OgreMeshReader.h"
 #include "Loaders/WavefrontObjReader.h"
 #include "Loaders/MCFReader.h"
+#include "Loaders/MCFWriter.h"
 #include "Primitives/MeshPrimitives.h"
 #include "Aurora/FileSystem.h"
 #include "Aurora/Log.h"
@@ -151,6 +152,8 @@ Mesh* MeshManager::load(const std::string& name, const std::string& filename, st
         ok = loadOgreMesh(filename, mesh);
     else if (ext == "obj")
         ok = loadWavefrontObj(filename, mesh, outObjMaterials, objSplitByObject);
+    else if (ext == "mcf")
+        ok = loadMCF(filename, mesh);
     else
         Log::error("MeshManager: no loader registered for extension '.%s' (file '%s')", ext.c_str(), filename.c_str());
 
@@ -160,6 +163,24 @@ Mesh* MeshManager::load(const std::string& name, const std::string& filename, st
         return nullptr;
     }
     return mesh;
+}
+
+bool MeshManager::save(const Mesh* mesh, const std::string& filename)
+{
+    return WriteMCFMesh(mesh, filename);
+}
+
+bool MeshManager::loadMCF(const std::string& filename, Mesh* outMesh)
+{
+    ByteArray data = FileSystem::getSingleton().readBinary(filename);
+    if (data.empty())
+    {
+        Log::error("MeshManager: cannot read '%s'", filename.c_str());
+        return false;
+    }
+    std::vector<MCFMaterialInfo> materials;
+    std::string skeletonLink;
+    return ReadMCFMesh(filename, data, outMesh, &materials, &skeletonLink);
 }
 
 bool MeshManager::loadOgreMesh(const std::string& filename, Mesh* outMesh)
@@ -183,7 +204,14 @@ bool MeshManager::loadWavefrontObj(const std::string& filename, Mesh* outMesh, s
         return false;
     }
 
-    return ReadWavefrontObj(filename, text, outMesh, outMaterials, splitByObject);
+    if (!ReadWavefrontObj(filename, text, outMesh, outMaterials, splitByObject))
+        return false;
+
+    // OBJ never carries tangents explicitly. generateTangents() now creates
+    // the missing float4 stream itself, so every imported mesh with UV0 and
+    // normals is immediately ready for normal-mapped PBR materials.
+    generateTangents(outMesh);
+    return true;
 }
 
 Mesh* MeshManager::createBox(const std::string& name, float sx, float sy, float sz)

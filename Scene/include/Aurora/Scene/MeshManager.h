@@ -66,6 +66,11 @@ public:
     Mesh* load(const std::string& name, const std::string& filename, std::vector<ObjMaterialInfo>* outObjMaterials,
                bool objSplitByObject = true);
 
+    // Writes a static mesh to Aurora's binary Mesh Chunk Format. Vertex
+    // streams are flattened into a canonical cache layout; submesh material
+    // names are preserved and their full render state lives in JSON assets.
+    bool save(const Mesh* mesh, const std::string& filename);
+
 
     Mesh* createBox(const std::string& name, float sx, float sy, float sz);
     Mesh* createPlane(const std::string& name, float width, float depth, float uvTiles = 1.0f, int segX = 1, int segZ = 1);
@@ -127,6 +132,7 @@ private:
     MeshManager() {}
     bool loadOgreMesh(const std::string& filename, Mesh* outMesh);
     bool loadWavefrontObj(const std::string& filename, Mesh* outMesh, std::vector<ObjMaterialInfo>* outMaterials, bool splitByObject);
+    bool loadMCF(const std::string& filename, Mesh* outMesh);
 
     std::map<std::string, Mesh*> mMeshes;
     std::map<std::string, SkeletalMesh*> mSkeletalMeshes;
