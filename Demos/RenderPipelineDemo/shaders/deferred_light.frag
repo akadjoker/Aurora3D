@@ -12,6 +12,9 @@ uniform vec3 uLightColour;
 uniform vec4 uLightAttenuation; // range, constant, linear, quadratic
 uniform float uLightType;       // 0=point, 1=directional, 2=spot - matches Light.h's LightType
 uniform vec2 uLightSpotCos;     // x=inner cos, y=outer cos
+uniform mat4 uView;
+
+#pragma include "shaders/shadow_csm.glsl"
 
 void main()
 {
@@ -47,6 +50,13 @@ void main()
         }
     }
 
-    float diff = max(dot(N, L), 0.0);
+    float shadow = 1.0;
+    if (uLightType > 0.5 && uLightType < 1.5)
+    {
+        float viewDepth = -(uView * vec4(worldPos, 1.0)).z;
+        shadow = Aurora_SampleCSM(worldPos, N, uLightDirection, viewDepth);
+    }
+
+    float diff = max(dot(N, L), 0.0) * shadow;
     FragColor = vec4(albedo * uLightColour * diff * atten, 1.0);
 }

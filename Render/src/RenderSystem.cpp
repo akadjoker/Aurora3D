@@ -532,6 +532,11 @@ void RenderSystem::renderFullscreenPass(Pass* pass)
     applyPass(pass);
     if (!pass || !mBoundProgram) return;
 
+    // Fullscreen deferred lighting still consumes camera matrices and CSM
+    // state: it reconstructs world position from depth, selects a cascade
+    // using main-camera view depth, then samples the sun shadow map.
+    uploadCameraUniforms();
+
     mStateCache->setDepthTest(false);
     mStateCache->setDepthMask(false);
     mStateCache->setCullFace(false);

@@ -1,0 +1,12 @@
+# DeferredShadowDemo
+
+Validates the shared cascaded-shadow path in deferred rendering.
+
+- `Scene::updateShadowMaps()` renders the directional sun into four 2048²
+  cascade layers using the existing caster culling and skinning path.
+- The deferred directional fullscreen pass reconstructs world position from
+  depth and samples the same CSM used by Forward materials.
+- Six moving point lights remain independent, unshadowed effect lights.
+- Materials carry both Forward and strict G-buffer techniques.
+
+Controls: WASD and right mouse to fly; `L` pauses/resumes sun rotation.

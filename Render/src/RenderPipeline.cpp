@@ -156,9 +156,9 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
     Mat4 invViewProj = (rs.getProjection() * rs.getView()).inverted();
     pass->getFragmentProgramParameters()->setNamedConstant("uInvViewProj", invViewProj.x, 16);
 
-    for (Light* light : rs.getLights())
+    const auto renderLight = [&](const Light* light)
     {
-        if (!light || !light->isVisible()) continue;
+        if (!light || !light->isVisible()) return;
 
         const Vec3& pos = (light->getType() == LT_DIRECTIONAL) ? -light->getDirection() : light->getPosition();
         const Vec3& dir = light->getDirection();
@@ -184,7 +184,15 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
         pass->getFragmentProgramParameters()->setNamedConstant("uLightSpotCos", spotCos, 2);
 
         rs.renderFullscreenPass(pass);
-    }
+    };
+
+    // Scene keeps its directional sun separate from the local-light list so
+    // it cannot consume one of the per-object Forward light slots. Deferred
+    // must submit it explicitly, once, before point/spot effect lights.
+    renderLight(rs.getSunLight());
+    for (Light* light : rs.getLights())
+        if (light != rs.getSunLight())
+            renderLight(light);
 
     // Transparent objects aren't composited yet (queue.getTransparent() is
     // ignored) - see the class comment in RenderPipeline.h.
