@@ -30,16 +30,21 @@ GLuint VertexData::getVAO() const
 {
     if (mVAO || mVaoFailed) return mVAO;
 
-    HardwareVertexBuffer* vb = vertexBufferBinding->getBuffer(0);
-    if (!vb) { mVaoFailed = true; return 0; }
+    const auto& bindings = vertexBufferBinding->getBindings();
+    if (bindings.empty()) { mVaoFailed = true; return 0; }
 
     glGenVertexArrays(1, &mVAO);
     glBindVertexArray(mVAO);
 
     // Record VBO + attribute setup into the VAO. This is identical to what
     // renderSubMeshWithPass used to do every draw call — now done once.
-    vb->bind();
-    vertexDeclaration->bind(0, vb->getVertexSize(), vb);
+    for (const auto& binding : bindings)
+    {
+        HardwareVertexBuffer* vb = binding.second;
+        if (!vb) continue;
+        vb->bind();
+        vertexDeclaration->bind(binding.first, vb->getVertexSize(), vb);
+    }
 
     // Unbind the VAO so nobody accidentally modifies it before the next
     // renderSubMeshWithPass binds it to draw.

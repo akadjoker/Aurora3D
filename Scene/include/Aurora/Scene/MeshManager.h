@@ -87,8 +87,9 @@ public:
     bool generateNormals(Mesh* mesh);
 
     // Recomputes VES_TANGENT from positions + UV set 0 + normals (Lengyel's
-    // method). Requires VES_TANGENT and VES_TEXTURE_COORDINATES(0) elements
-    // already present. Returns false if either is missing.
+    // method). If the tangent channel does not exist, creates an owned
+    // float4 vertex stream automatically; existing vertex streams are not
+    // copied or discarded. Returns false when UV0 or normals are missing.
     bool generateTangents(SubMesh* subMesh);
     bool generateTangents(Mesh* mesh);
 
