@@ -322,7 +322,10 @@ namespace Aurora
 
                 // A material's first pass having blending enabled is this engine's
                 // convention for "transparent" (see RenderQueue.h).
-                const std::vector<Pass *> &passes = mat->getTechnique()->getPasses();
+                Technique* forwardTechnique = mat->getTechnique(Technique::SCHEME_FORWARD);
+                if (!forwardTechnique)
+                    continue;
+                const std::vector<Pass *> &passes = forwardTechnique->getPasses();
                 bool transparent = !passes.empty() && passes.front()->getBlendEnabled();
                 const Mat4* bonePalette = mr->getBonePalette();
                 int boneCount = mr->getBoneCount();

@@ -47,14 +47,14 @@ void ForwardPipeline::render(RenderSystem& rs, RenderQueue& queue)
         ApplyItemLights(rs, item);
         ApplyItemBones(rs, item);
         rs.setModel(item.worldMatrix);
-        rs.renderSubMesh(item.subMesh, item.material);
+        rs.renderSubMesh(item.subMesh, item.material, Technique::SCHEME_FORWARD);
     }
     for (const RenderQueueItem& item : queue.getTransparent())
     {
         ApplyItemLights(rs, item);
         ApplyItemBones(rs, item);
         rs.setModel(item.worldMatrix);
-        rs.renderSubMesh(item.subMesh, item.material);
+        rs.renderSubMesh(item.subMesh, item.material, Technique::SCHEME_FORWARD);
     }
 }
 
@@ -114,7 +114,10 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
     for (const RenderQueueItem& item : queue.getOpaque())
     {
         rs.setModel(item.worldMatrix);
-        rs.renderSubMesh(item.subMesh, item.material);
+        // Legacy deferred demos store their G-buffer shader in the default
+        // technique, so fallback remains enabled during migration. New assets
+        // select SCHEME_GBUFFER explicitly and can coexist with forward passes.
+        rs.renderSubMesh(item.subMesh, item.material, Technique::SCHEME_GBUFFER, true);
     }
 
     // ---- Lighting pass: one additive full-screen draw per light. No

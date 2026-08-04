@@ -101,6 +101,11 @@ target_link_libraries(Aurora
     dl
 )
 
+add_executable(MaterialSmokeTest
+    ${RENDER_DIR}/tests/material_smoke_test.cpp
+)
+target_link_libraries(MaterialSmokeTest Aurora)
+
 # Aurora Platform library - the only place in the project that includes SDL2.
 add_library(AuroraPlatform STATIC
     ${PLATFORM_DIR}/src/SDL/SDLPlatformWindow.cpp

@@ -135,6 +135,30 @@ const char* autoConstantToString(AutoConstantType t)
     }
 }
 
+bool parseTechniqueScheme(const std::string& value, Technique::Scheme& out)
+{
+    if (value == "default") { out = Technique::SCHEME_DEFAULT; return true; }
+    if (value == "forward") { out = Technique::SCHEME_FORWARD; return true; }
+    if (value == "gbuffer" || value == "deferred") { out = Technique::SCHEME_GBUFFER; return true; }
+    if (value == "depth_only" || value == "depth") { out = Technique::SCHEME_DEPTH_ONLY; return true; }
+    if (value == "shadow") { out = Technique::SCHEME_SHADOW; return true; }
+    if (value == "picking") { out = Technique::SCHEME_PICKING; return true; }
+    return false;
+}
+
+const char* techniqueSchemeToString(Technique::Scheme scheme)
+{
+    switch (scheme)
+    {
+        case Technique::SCHEME_FORWARD: return "forward";
+        case Technique::SCHEME_GBUFFER: return "gbuffer";
+        case Technique::SCHEME_DEPTH_ONLY: return "depth_only";
+        case Technique::SCHEME_SHADOW: return "shadow";
+        case Technique::SCHEME_PICKING: return "picking";
+        default: return "default";
+    }
+}
+
 // Reads {"name": "...", "file": "..."} and makes sure GpuProgramManager has
 // that program (loading it from 'file' if this is the first material to
 // reference it - createProgramFromFile() itself dedupes by name). Returns
@@ -160,9 +184,10 @@ void writeProgram(Json& out, const std::string& name, const std::string& file)
     out["file"] = file;
 }
 
-bool loadPass(Material* mat, const Json& pj)
+bool loadPass(Technique* technique, const Json& pj)
 {
-    Pass* pass = mat->getTechnique()->createPass();
+    if (!technique) return false;
+    Pass* pass = technique->createPass();
 
     if (!pj.contains("vertex_program") || !pj.contains("fragment_program"))
     {
@@ -380,21 +405,73 @@ Material* MaterialSerializer::load(const std::string& path)
     Material* mat = MaterialManager::getSingleton().create(name);
     mat->setCastShadows(root.value("cast_shadows", true));
     mat->setReceiveShadows(root.value("receive_shadows", true));
-    mat->createTechnique();
-
-    if (!root.contains("passes") || !root["passes"].is_array() || root["passes"].empty())
+    // A new-format material contains one or more schemed techniques. Legacy
+    // assets keep their top-level passes array and load as SCHEME_DEFAULT.
+    if (root.contains("techniques") && root["techniques"].is_array())
     {
-        Log::error("MaterialSerializer: '%s' has no passes", path.c_str());
-        MaterialManager::getSingleton().remove(name);
-        return nullptr;
-    }
-
-    for (const auto& pj : root["passes"])
-    {
-        if (!loadPass(mat, pj))
+        if (root["techniques"].empty())
         {
+            Log::error("MaterialSerializer: '%s' has no techniques", path.c_str());
             MaterialManager::getSingleton().remove(name);
             return nullptr;
+        }
+
+        for (const auto& tj : root["techniques"])
+        {
+            if (!tj.is_object() || !tj.contains("passes") ||
+                !tj["passes"].is_array() || tj["passes"].empty())
+            {
+                Log::error("MaterialSerializer: technique in '%s' has no passes", path.c_str());
+                MaterialManager::getSingleton().remove(name);
+                return nullptr;
+            }
+
+            const std::string schemeName = tj.value("scheme", std::string("default"));
+            Technique::Scheme scheme = Technique::SCHEME_DEFAULT;
+            if (!parseTechniqueScheme(schemeName, scheme))
+            {
+                Log::error("MaterialSerializer: unknown technique scheme '%s' in '%s'",
+                           schemeName.c_str(), path.c_str());
+                MaterialManager::getSingleton().remove(name);
+                return nullptr;
+            }
+            if (mat->getTechnique(scheme, false))
+            {
+                Log::error("MaterialSerializer: duplicate technique scheme '%s' in '%s'",
+                           schemeName.c_str(), path.c_str());
+                MaterialManager::getSingleton().remove(name);
+                return nullptr;
+            }
+
+            Technique* technique = mat->createTechnique(
+                scheme, tj.value("name", std::string()));
+            for (const auto& pj : tj["passes"])
+            {
+                if (!loadPass(technique, pj))
+                {
+                    MaterialManager::getSingleton().remove(name);
+                    return nullptr;
+                }
+            }
+        }
+    }
+    else
+    {
+        if (!root.contains("passes") || !root["passes"].is_array() || root["passes"].empty())
+        {
+            Log::error("MaterialSerializer: '%s' has no passes", path.c_str());
+            MaterialManager::getSingleton().remove(name);
+            return nullptr;
+        }
+
+        Technique* technique = mat->createTechnique();
+        for (const auto& pj : root["passes"])
+        {
+            if (!loadPass(technique, pj))
+            {
+                MaterialManager::getSingleton().remove(name);
+                return nullptr;
+            }
         }
     }
 
@@ -408,17 +485,44 @@ bool MaterialSerializer::save(const Material& material, const std::string& path)
     root["cast_shadows"] = material.getCastShadows();
     root["receive_shadows"] = material.getReceiveShadows();
 
-    Json passes = Json::array();
-    if (material.getTechnique())
+    const std::vector<Technique*>& techniques = material.getTechniques();
+    const bool legacyShape = techniques.size() == 1 && techniques.front() &&
+        techniques.front()->getScheme() == Technique::SCHEME_DEFAULT &&
+        techniques.front()->getName().empty();
+
+    if (legacyShape)
     {
-        for (Pass* pass : material.getTechnique()->getPasses())
+        Json passes = Json::array();
+        for (Pass* pass : techniques.front()->getPasses())
         {
             Json pj;
             writePass(pass, pj);
             passes.push_back(pj);
         }
+        root["passes"] = passes;
     }
-    root["passes"] = passes;
+    else
+    {
+        Json serializedTechniques = Json::array();
+        for (Technique* technique : techniques)
+        {
+            if (!technique) continue;
+            Json tj;
+            tj["scheme"] = techniqueSchemeToString(technique->getScheme());
+            if (!technique->getName().empty()) tj["name"] = technique->getName();
+
+            Json passes = Json::array();
+            for (Pass* pass : technique->getPasses())
+            {
+                Json pj;
+                writePass(pass, pj);
+                passes.push_back(pj);
+            }
+            tj["passes"] = passes;
+            serializedTechniques.push_back(tj);
+        }
+        root["techniques"] = serializedTechniques;
+    }
 
     std::string text = root.dump(2);
     if (!FileSystem::getSingleton().writeText(path, text))

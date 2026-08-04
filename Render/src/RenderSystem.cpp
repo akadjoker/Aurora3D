@@ -632,9 +632,15 @@ void RenderSystem::renderQueue(RenderQueue& queue)
 
 void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material)
 {
+    renderSubMesh(subMesh, material, Technique::SCHEME_DEFAULT, true);
+}
+
+void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material,
+                                 Technique::Scheme scheme, bool fallbackToDefault)
+{
     if (!subMesh || !subMesh->vertexData || !material) return;
 
-    Technique* tech = material->getTechnique();
+    Technique* tech = material->getTechnique(scheme, fallbackToDefault);
     if (!tech) return;
 
     // Multi-pass materials (additive lighting, stencil shadow, outline, ...)
@@ -705,9 +711,17 @@ void RenderSystem::renderSubMeshWithPass(SubMesh* subMesh, Pass* pass)
 void RenderSystem::renderSubMeshInstanced(SubMesh* subMesh, Material* material,
     HardwareVertexBuffer* instanceBuffer, size_t instanceCount)
 {
+    renderSubMeshInstanced(subMesh, material, instanceBuffer, instanceCount,
+                           Technique::SCHEME_DEFAULT, true);
+}
+
+void RenderSystem::renderSubMeshInstanced(SubMesh* subMesh, Material* material,
+    HardwareVertexBuffer* instanceBuffer, size_t instanceCount,
+    Technique::Scheme scheme, bool fallbackToDefault)
+{
     if (!subMesh || !subMesh->vertexData || !material || !instanceBuffer || instanceCount == 0) return;
 
-    Technique* tech = material->getTechnique();
+    Technique* tech = material->getTechnique(scheme, fallbackToDefault);
     if (!tech) return;
 
     for (Pass* pass : tech->getPasses())

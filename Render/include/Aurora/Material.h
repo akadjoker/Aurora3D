@@ -241,9 +241,25 @@ private:
 class Technique
 {
 public:
+    enum Scheme
+    {
+        SCHEME_DEFAULT = 0,
+        SCHEME_FORWARD,
+        SCHEME_GBUFFER,
+        SCHEME_DEPTH_ONLY,
+        SCHEME_SHADOW,
+        SCHEME_PICKING
+    };
+
+    explicit Technique(Scheme scheme = SCHEME_DEFAULT, const std::string& name = std::string())
+        : mScheme(scheme), mName(name) {}
+
     Pass* createPass();
     const std::vector<Pass*>& getPasses() const { return mPasses; }
     Technique* clone() const;
+
+    Scheme getScheme() const { return mScheme; }
+    const std::string& getName() const { return mName; }
 
     ~Technique()
     {
@@ -257,6 +273,8 @@ public:
     }
 
 private:
+    Scheme mScheme;
+    std::string mName;
     std::vector<Pass*> mPasses;
 };
 
@@ -271,24 +289,36 @@ public:
     };
 
     explicit Material(const std::string& name)
-        : mName(name), mTechnique(nullptr)
+        : mName(name)
         , mId(sNextId++)
         , mFlags(MF_CAST_SHADOWS | MF_RECEIVE_SHADOWS)
     {}
-    ~Material() { delete mTechnique; }
+    ~Material();
 
     // Release GL objects held by this material (memory freed in destructor).
-    void release() { if (mTechnique) mTechnique->release(); }
+    void release();
 
+    // Compatibility entry point: creates the default technique used by old
+    // materials and demos. Repeated calls return the same default technique
+    // instead of leaking/replacing the previous one.
     Technique* createTechnique();
-    Technique* getTechnique() const { return mTechnique; }
-    Pass* getBestPass() const;
+    Technique* createTechnique(Technique::Scheme scheme, const std::string& name = std::string());
+
+    // getTechnique() preserves the original API and returns the default
+    // technique (or the first available one for a new-format material that
+    // intentionally has no default). Scheme selection optionally falls back
+    // to the default, which is useful while loading legacy assets.
+    Technique* getTechnique() const;
+    Technique* getTechnique(Technique::Scheme scheme, bool fallbackToDefault = true) const;
+    const std::vector<Technique*>& getTechniques() const { return mTechniques; }
+    Pass* getBestPass(Technique::Scheme scheme = Technique::SCHEME_DEFAULT,
+                      bool fallbackToDefault = true) const;
 
     // Deep copy this material (all techniques/passes) under newName.
     Material* clone(const std::string& newName) const;
 
     // Advance texture frame animations for all passes. Call once per frame.
-    void update(float dt) { if (mTechnique) for (Pass* p : mTechnique->getPasses()) p->update(dt); }
+    void update(float dt);
 
     const std::string& getName() const { return mName; }
 
@@ -314,7 +344,7 @@ public:
 
 private:
     std::string mName;
-    Technique* mTechnique;
+    std::vector<Technique*> mTechniques;
     unsigned int mId;
     uint32_t mFlags;
 

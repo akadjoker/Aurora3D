@@ -21,12 +21,20 @@ Pass::Pass()
 
 void Pass::setVertexProgram(const std::string& name)
 {
+    if (mVertexProgramName == name) return;
     mVertexProgramName = name;
+    mVertexProgram = nullptr;
+    mLinkedProgram = nullptr;
+    mProgramLinkFailed = false;
 }
 
 void Pass::setFragmentProgram(const std::string& name)
 {
+    if (mFragmentProgramName == name) return;
     mFragmentProgramName = name;
+    mFragmentProgram = nullptr;
+    mLinkedProgram = nullptr;
+    mProgramLinkFailed = false;
 }
 
 void Pass::createGpuProgram()
@@ -70,14 +78,65 @@ void Pass::setTextureUnitTexture(unsigned short unit, Texture* texture)
 
 Technique* Material::createTechnique()
 {
-    mTechnique = new Technique();
-    return mTechnique;
+    Technique* existing = getTechnique(Technique::SCHEME_DEFAULT, false);
+    return existing ? existing : createTechnique(Technique::SCHEME_DEFAULT);
 }
 
-Pass* Material::getBestPass() const
+Technique* Material::createTechnique(Technique::Scheme scheme, const std::string& name)
 {
-    if (!mTechnique || mTechnique->getPasses().empty()) return nullptr;
-    return mTechnique->getPasses()[0];
+    // There is deliberately one executable technique per scheme. Supporting
+    // several variants requires an explicit capability/quality selector;
+    // silently picking the first would make rendering depend on asset order.
+    Technique* existing = getTechnique(scheme, false);
+    if (existing) return existing;
+
+    Technique* technique = new Technique(scheme, name);
+    mTechniques.push_back(technique);
+    return technique;
+}
+
+Technique* Material::getTechnique() const
+{
+    Technique* technique = getTechnique(Technique::SCHEME_DEFAULT, false);
+    if (technique) return technique;
+    return mTechniques.empty() ? nullptr : mTechniques.front();
+}
+
+Technique* Material::getTechnique(Technique::Scheme scheme, bool fallbackToDefault) const
+{
+    for (Technique* technique : mTechniques)
+        if (technique && technique->getScheme() == scheme)
+            return technique;
+
+    if (fallbackToDefault && scheme != Technique::SCHEME_DEFAULT)
+        return getTechnique(Technique::SCHEME_DEFAULT, false);
+    return nullptr;
+}
+
+Pass* Material::getBestPass(Technique::Scheme scheme, bool fallbackToDefault) const
+{
+    Technique* technique = getTechnique(scheme, fallbackToDefault);
+    if (!technique || technique->getPasses().empty()) return nullptr;
+    return technique->getPasses()[0];
+}
+
+Material::~Material()
+{
+    for (Technique* technique : mTechniques) delete technique;
+}
+
+void Material::release()
+{
+    for (Technique* technique : mTechniques)
+        if (technique) technique->release();
+}
+
+void Material::update(float dt)
+{
+    for (Technique* technique : mTechniques)
+        if (technique)
+            for (Pass* pass : technique->getPasses())
+                pass->update(dt);
 }
 
 Pass* Technique::createPass()
@@ -118,7 +177,7 @@ Pass* Pass::clone() const
 
 Technique* Technique::clone() const
 {
-    Technique* t = new Technique();
+    Technique* t = new Technique(mScheme, mName);
     for (Pass* p : mPasses)
         t->mPasses.push_back(p->clone());
     return t;
@@ -127,8 +186,8 @@ Technique* Technique::clone() const
 Material* Material::clone(const std::string& newName) const
 {
     Material* m = new Material(newName);
-    if (mTechnique)
-        m->mTechnique = mTechnique->clone();
+    for (Technique* technique : mTechniques)
+        if (technique) m->mTechniques.push_back(technique->clone());
     m->mFlags = mFlags;
     return m;
 }
@@ -141,6 +200,12 @@ Material* MaterialManager::clone(const std::string& srcName, const std::string& 
         Log::error("MaterialManager::clone - source '%s' not found", srcName.c_str());
         return nullptr;
     }
+    if (getByName(newName))
+    {
+        Log::error("MaterialManager::clone - destination '%s' already exists", newName.c_str());
+        return nullptr;
+    }
+
     Material* m = src->clone(newName);
     mMaterials[newName] = m;
     return m;
@@ -148,6 +213,9 @@ Material* MaterialManager::clone(const std::string& srcName, const std::string& 
 
 Material* MaterialManager::create(const std::string& name)
 {
+    Material* existing = getByName(name);
+    if (existing) return existing;
+
     Material* m = new Material(name);
     mMaterials[name] = m;
     return m;
