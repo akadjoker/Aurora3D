@@ -15,12 +15,15 @@ public:
         : mTextureID(textureId), mFaceTarget(faceTarget), mLevel(level), mLayer(-1),
           mWidth(width), mHeight(height) {}
 
-    // Single layer of a GL_TEXTURE_2D_ARRAY (e.g. one cascade of a CSM depth
-    // array). Attaches via glFramebufferTextureLayer instead of
-    // glFramebufferTexture2D - core on GL3.3/GLES3.0/WebGL2.
-    TextureBuffer(GLuint textureId, GLint level, int layer, int width, int height)
-        : mTextureID(textureId), mFaceTarget(GL_TEXTURE_2D_ARRAY), mLevel(level), mLayer(layer),
-          mWidth(width), mHeight(height) {}
+    // Explicit factory for one layer of a GL_TEXTURE_2D_ARRAY. This must not
+    // be another five-integer constructor: GL_TEXTURE_2D is itself an integer
+    // macro, so overload resolution previously selected the array overload
+    // for ordinary 2D textures and interpreted GL_TEXTURE_2D as a mip level.
+    static TextureBuffer arrayLayer(GLuint textureId, GLint level, int layer,
+                                    int width, int height)
+    {
+        return TextureBuffer(textureId, GL_TEXTURE_2D_ARRAY, level, layer, width, height);
+    }
 
     // Attach this surface to the currently bound framebuffer at attachment
     // (e.g. GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT).
@@ -34,6 +37,11 @@ public:
     int    getHeight() const { return mHeight; }
 
 private:
+    TextureBuffer(GLuint textureId, GLenum faceTarget, GLint level, int layer,
+                  int width, int height)
+        : mTextureID(textureId), mFaceTarget(faceTarget), mLevel(level), mLayer(layer),
+          mWidth(width), mHeight(height) {}
+
     GLuint mTextureID;
     GLenum mFaceTarget;
     GLint  mLevel;
