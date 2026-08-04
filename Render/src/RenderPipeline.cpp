@@ -64,7 +64,8 @@ void ForwardPipeline::render(RenderSystem& rs, RenderQueue& queue)
 
 DeferredPipeline::DeferredPipeline()
     : mGBuffer(nullptr), mHDRAccum(nullptr), mLightingPass(nullptr),
-      mAmbient(0.03f, 0.03f, 0.04f), mWidth(0), mHeight(0)
+      mAmbient(0.03f, 0.03f, 0.04f), mDebugShowCascades(false),
+      mWidth(0), mHeight(0)
 {
     // Reuses the same fullscreen-triangle vertex shader as PostProcessChain
     // (gl_VertexID trick, no vertex buffer) - apps using DeferredPipeline
@@ -145,7 +146,10 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
     // per-object shader array to overflow - this is what makes deferred
     // scale past ForwardPipeline's AURORA_MAX_LIGHTS. ----
     rs.setRenderTarget(mHDRAccum);
-    rs.setClearColor(mAmbient.x, mAmbient.y, mAmbient.z, 1.0f);
+    // Ambient is lighting, not a framebuffer background colour. Starting
+    // from the ambient RGB directly made every pixel grey regardless of its
+    // material albedo and washed out shadow contrast.
+    rs.setClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     rs.clear(true, false, false);
 
     Pass* pass = mLightingPass->getPass();
@@ -155,6 +159,16 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
 
     Mat4 invViewProj = (rs.getProjection() * rs.getView()).inverted();
     pass->getFragmentProgramParameters()->setNamedConstant("uInvViewProj", invViewProj.x, 16);
+    pass->getFragmentProgramParameters()->setNamedConstant(
+        "uAmbientColour", mAmbient.x, mAmbient.y, mAmbient.z);
+    pass->getFragmentProgramParameters()->setNamedConstant(
+        "uDebugShowCascades", mDebugShowCascades ? 1.0f : 0.0f);
+
+    // One ambient pass, independent of the number of lights. The shader
+    // multiplies it by G-buffer albedo; the following additive light passes
+    // contribute direct lighting only.
+    pass->getFragmentProgramParameters()->setNamedConstant("uLightType", -1.0f);
+    rs.renderFullscreenPass(pass);
 
     const auto renderLight = [&](const Light* light)
     {

@@ -9,4 +9,9 @@ Validates the shared cascaded-shadow path in deferred rendering.
 - Six moving point lights remain independent, unshadowed effect lights.
 - Materials carry both Forward and strict G-buffer techniques.
 
-Controls: WASD and right mouse to fly; `L` pauses/resumes sun rotation.
+Controls:
+
+- WASD and right mouse: fly camera.
+- `L`: pause/resume sun rotation.
+- `C`: show the selected cascade colours without ambient/local-light noise.
+- `,` / `.`: decrease/increase the CSM constant-bias scale.

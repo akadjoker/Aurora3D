@@ -13,6 +13,8 @@ uniform vec4 uLightAttenuation; // range, constant, linear, quadratic
 uniform float uLightType;       // 0=point, 1=directional, 2=spot - matches Light.h's LightType
 uniform vec2 uLightSpotCos;     // x=inner cos, y=outer cos
 uniform mat4 uView;
+uniform vec3 uAmbientColour;
+uniform float uDebugShowCascades;
 
 #pragma include "shaders/shadow_csm.glsl"
 
@@ -25,6 +27,24 @@ void main()
 
     vec3 albedo = texture(uAlbedoTex, vUV).rgb;
     vec3 N = normalize(texture(uNormalTex, vUV).rgb);
+
+    if (uDebugShowCascades > 0.5)
+    {
+        if (uLightType > 0.5 && uLightType < 1.5)
+        {
+            float viewDepth = -(uView * vec4(worldPos, 1.0)).z;
+            FragColor = vec4(Aurora_CascadeDebugColour(Aurora_SelectCascade(viewDepth)), 1.0);
+        }
+        else
+            FragColor = vec4(0.0);
+        return;
+    }
+
+    if (uLightType < -0.5)
+    {
+        FragColor = vec4(albedo * uAmbientColour, 1.0);
+        return;
+    }
 
     vec3 L;
     float atten = 1.0;

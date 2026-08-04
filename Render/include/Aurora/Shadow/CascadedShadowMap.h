@@ -46,8 +46,12 @@ public:
     int getResolution() const { return mResolution; }
 
     const Mat4& getCascadeViewProj(int i) const { return mCascades[i].viewProjMatrix; }
-    float getCascadeConstantBias(int i) const { return mCascades[i].constantBias; }
-    float getCascadeNormalOffsetBias(int i) const { return mCascades[i].normalOffsetBias; }
+    float getCascadeConstantBias(int i) const { return mCascades[i].constantBias * mConstantBiasScale; }
+    float getCascadeNormalOffsetBias(int i) const { return mCascades[i].normalOffsetBias * mNormalOffsetBiasScale; }
+    void setConstantBiasScale(float scale) { mConstantBiasScale = scale < 0.0f ? 0.0f : scale; }
+    float getConstantBiasScale() const { return mConstantBiasScale; }
+    void setNormalOffsetBiasScale(float scale) { mNormalOffsetBiasScale = scale < 0.0f ? 0.0f : scale; }
+    float getNormalOffsetBiasScale() const { return mNormalOffsetBiasScale; }
     // Decoded back out of projMatrix (an Ortho matrix) for debug HUDs -
     // CascadeFitResult itself doesn't keep near/far as separate floats.
     float getCascadeNearClip(int i) const
@@ -82,6 +86,8 @@ private:
     CascadeFitResult mCascades[MAX_CASCADES];
     float mSplitDepthsViewSpace[MAX_CASCADES + 1];
     float mBlendBand;
+    float mConstantBiasScale = 1.0f;
+    float mNormalOffsetBiasScale = 1.0f;
 };
 
 } // namespace Aurora

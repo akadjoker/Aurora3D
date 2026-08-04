@@ -182,7 +182,7 @@ int main(int, char**)
     }
 
     scene.getSunLight().setDiffuseColour(1.0f, 0.97f, 0.9f);
-    scene.setAmbientColour(Vec3(0.12f, 0.14f, 0.18f));
+    scene.setAmbientColour(Vec3(0.035f, 0.04f, 0.05f));
 
     DeferredPipeline* deferred = new DeferredPipeline();
     deferred->setAmbientColour(scene.getAmbientColour());
@@ -200,10 +200,15 @@ int main(int, char**)
         Log::error("DeferredShadowDemo: CascadedShadowMap::create failed");
         return 1;
     }
+    // Start below the shared default so this demo can expose whether the
+    // apparent contact gap comes from depth bias. Runtime controls below
+    // make the comparison immediate without recompiling.
+    csm.setConstantBiasScale(0.5f);
 
     bool rotateLight = true;
     float lightAngle = 60.0f;
     float elapsed = 0.0f;
+    bool showCascades = false;
 
     BatchRenderer hud;
     if (!hud.Init())
@@ -223,6 +228,15 @@ int main(int, char**)
         if (window.isMinimized()) continue;
 
         if (Input::IsKeyPressed(KEY_L)) rotateLight = !rotateLight;
+        if (Input::IsKeyPressed(KEY_C))
+        {
+            showCascades = !showCascades;
+            deferred->setDebugShowCascades(showCascades);
+        }
+        if (Input::IsKeyPressed(KEY_COMMA))
+            csm.setConstantBiasScale(std::max(0.0f, csm.getConstantBiasScale() - 0.1f));
+        if (Input::IsKeyPressed(KEY_PERIOD))
+            csm.setConstantBiasScale(csm.getConstantBiasScale() + 0.1f);
         if (rotateLight) lightAngle += 12.0f * dt;
 
         Vec3 lightDir = Vec3(std::cos(degToRad(lightAngle)) * 0.6f, -1.0f,
@@ -285,9 +299,9 @@ int main(int, char**)
         hud.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)255, (unsigned char)255);
         char line[160];
         RenderSystem::FrameStats fs = rs.getFrameStats();
-        std::snprintf(line, sizeof(line), "FPS %.0f | draws %zu | CSM 4x2048 | sun %.0f (L: %s) | 6 point lights",
-            (dt > 0.0f) ? 1.0f / dt : 0.0f, fs.drawCalls, lightAngle,
-            rotateLight ? "stop" : "start");
+        std::snprintf(line, sizeof(line), "FPS %.0f | draws %zu | CSM %s [C] | bias %.2f [,/.] | sun %.0f [L]",
+            (dt > 0.0f) ? 1.0f / dt : 0.0f, fs.drawCalls,
+            showCascades ? "DEBUG" : "SHADED", csm.getConstantBiasScale(), lightAngle);
         hud.DrawText(10.0f, 10.0f, 16.0f, line);
         hud.EndFrame();
         hud.DrawRenderBatch();
