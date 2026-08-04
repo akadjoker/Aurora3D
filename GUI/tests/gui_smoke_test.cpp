@@ -35,6 +35,7 @@
 #include "Aurora/UI/Widgets/StatusBar.h"
 #include "Aurora/UI/Widgets/Panel.h"
 #include "Aurora/UI/Widgets/BottomPanel.h"
+#include "Aurora/UI/Widgets/EditorWorkspace.h"
 #include "Aurora/UI/Layout.h"
 #include "Aurora/UI/Types.h"
 #include "Aurora/Batch.h"
@@ -383,6 +384,61 @@ void testCircularDialStepClamping(Environment& gui)
     dial->setStep(2.0f);
     dial->setValue(7.1f);
     check(dial->getValue() == 7.0f, "CircularDial steps are anchored at the range minimum");
+}
+
+void testEditorWorkspaceLayout(Environment& gui)
+{
+    std::printf("-- EditorWorkspace fixed editor layout --\n");
+
+    Element* host = new Element(&gui, gui.getRoot(), 1150, IntRect(0, 0, 300, 200));
+    EditorWorkspace* workspace = new EditorWorkspace(&gui, host, 1151, IntRect(0, 0, 300, 200));
+    SidePanel* left = workspace->addSidePanel(DockSide::Left, 60, 1152, "Scene");
+    SidePanel* right = workspace->addSidePanel(DockSide::Right, 70, 1153, "Inspector");
+    BottomPanel* bottom = workspace->addBottomPanel(50, 1154, "Output");
+    Panel* center = workspace->getCenterPanel();
+
+    check(center->getRelativeRect().x == 60 && center->getRelativeRect().width == 170,
+          "centre occupies the space between expanded side panels");
+    check(center->getRelativeRect().height == 150,
+          "centre stops above the expanded bottom panel");
+    check(bottom->getRelativeRect().x == 60 && bottom->getRelativeRect().width == 170,
+          "bottom panel fits between the two side panels");
+
+    left->setExpanded(false);
+    check(center->getRelativeRect().x == 20 && center->getRelativeRect().width == 210,
+          "collapsing the left panel immediately expands the centre");
+
+    right->setExpanded(false);
+    check(center->getRelativeRect().width == 260,
+          "collapsing both sides leaves only their two handle strips");
+
+    bottom->setExpanded(false);
+    check(center->getRelativeRect().height == 180,
+          "collapsing the bottom panel expands the centre vertically");
+
+    right->setVisible(false);
+    check(center->getRelativeRect().width == 280,
+          "hiding a panel releases even its collapsed handle space");
+    right->setVisible(true);
+
+    workspace->setRelativeRect(IntRect(0, 0, 500, 300));
+    check(center->getRelativeRect().width == 460 && center->getRelativeRect().height == 280,
+          "resizing the workspace reflows every slot from one layout authority");
+
+    // Switch the left slot to splitter mode, collapse it, then drag its
+    // narrow edge into the centre: the slot expands but never undocks.
+    left->setMode(SidePanelMode::Resizable);
+    left->setExpanded(false);
+    int splitterX = left->getAbsoluteRect().x + left->getAbsoluteRect().width - 2;
+    gui.onMousePressed(splitterX, 40, 0);
+    gui.onMouseMove(120, 40);
+    gui.onMouseReleased(120, 40, 0);
+    check(left->isExpanded() && left->getExpandedWidth() >= 100,
+          "dragging a collapsed splitter panel expands and resizes its fixed slot");
+    check(left->getParent() == workspace,
+          "splitter resize never reparents or creates drag-docking state");
+
+    delete host;
 }
 
 // -- Clicking anywhere inside a Window - not just dragging its title bar -
@@ -1738,6 +1794,7 @@ int main()
     testUpdateAllowsChildRemoval(gui);
     testScrollbarSmallGeometryAndResize(gui);
     testCircularDialStepClamping(gui);
+    testEditorWorkspaceLayout(gui);
     testGetElementById(gui);
     testElementType(gui);
     testFontSizeScaling(gui);

@@ -43,12 +43,14 @@ class Toast;
 enum class ToastSeverity;
 class SidePanel;
 enum class DockSide;
+enum class SidePanelMode;
 class MessageBox;
 enum class MessageBoxButtons : unsigned int;
 class Timeline;
 class StatusBar;
 class Panel;
 class BottomPanel;
+class EditorWorkspace;
 
 class Environment
 {
@@ -188,7 +190,8 @@ public:
     int getActiveToastCount() const { return static_cast<int>(mToasts.size()); }
 
     class SidePanel* addSidePanel(DockSide side, int expandedWidth,
-                                  Element* parent = nullptr, int id = -1, const std::string& title = "");
+                                  Element* parent = nullptr, int id = -1, const std::string& title = "",
+                                  SidePanelMode mode = static_cast<SidePanelMode>(0));
 
     // Sized/centered automatically from the message text and button count -
     // see MessageBox::relayout(). Modal by construction; listen for
@@ -207,6 +210,12 @@ public:
 
     class BottomPanel* addBottomPanel(int expandedHeight, Element* parent = nullptr, int id = -1,
                                       const std::string& title = "");
+
+    // Fixed editor layout with left/centre/right/bottom slots. Unlike a
+    // drag-docking system it has one deterministic layout authority: the
+    // EditorWorkspace itself. When a side/bottom panel collapses, the
+    // centre panel automatically reclaims the released space.
+    class EditorWorkspace* addEditorWorkspace(Element* parent = nullptr, int id = -1);
 
     // Called after adding/changing a Menu/Toolbar/StatusBar/SidePanel -
     // SidePanel and BottomPanel each compute their own extent from

@@ -160,6 +160,7 @@ set(UI_SOURCES
     ${UI_DIR}/src/Widgets/StatusBar.cpp
     ${UI_DIR}/src/Widgets/Panel.cpp
     ${UI_DIR}/src/Widgets/BottomPanel.cpp
+    ${UI_DIR}/src/Widgets/EditorWorkspace.cpp
     ${UI_DIR}/src/Layout.cpp
     ${UI_DIR}/src/Widgets/ListBox.cpp
     ${UI_DIR}/src/Widgets/TreeView.cpp

@@ -33,6 +33,7 @@
 #include "Aurora/UI/Widgets/StatusBar.h"
 #include "Aurora/UI/Widgets/Panel.h"
 #include "Aurora/UI/Widgets/BottomPanel.h"
+#include "Aurora/UI/Widgets/EditorWorkspace.h"
 #include "Aurora/FileSystem.h"
 #include "Aurora/Batch.h"
 
@@ -147,6 +148,8 @@ void Environment::setScreenSize(int width, int height)
             if (x != r.x || y != r.y || w != r.width || h != r.height)
                 child->setRelativeRect(IntRect(x, y, w, h));
         }
+        else if (child->getType() == ElementType::EditorWorkspace)
+            static_cast<EditorWorkspace*>(child)->refreshWorkspaceRect();
     }
 }
 
@@ -975,6 +978,8 @@ void Environment::refreshDockedPanelInsets()
     {
         if (child->getType() == ElementType::BottomPanel)
             static_cast<BottomPanel*>(child)->refreshInsets();
+        else if (child->getType() == ElementType::EditorWorkspace)
+            static_cast<EditorWorkspace*>(child)->refreshWorkspaceRect();
     }
 }
 
@@ -1132,12 +1137,13 @@ void Environment::maximizeAllWindows()
 }
 
 SidePanel* Environment::addSidePanel(DockSide side, int expandedWidth,
-                                     Element* parent, int id, const std::string& title)
+                                     Element* parent, int id, const std::string& title,
+                                     SidePanelMode mode)
 {
     if (!mRoot)
         return nullptr;
     Element* p = parent ? parent : mRoot;
-    SidePanel* panel = new SidePanel(this, p, id, side, expandedWidth, title);
+    SidePanel* panel = new SidePanel(this, p, id, side, expandedWidth, title, mode);
     refreshDockedPanelInsets(); // an existing BottomPanel needs to narrow itself for this new SidePanel
     return panel;
 }
@@ -1148,6 +1154,20 @@ BottomPanel* Environment::addBottomPanel(int expandedHeight, Element* parent, in
         return nullptr;
     Element* p = parent ? parent : mRoot;
     return new BottomPanel(this, p, id, expandedHeight, title);
+}
+
+EditorWorkspace* Environment::addEditorWorkspace(Element* parent, int id)
+{
+    if (!mRoot)
+        return nullptr;
+    Element* p = parent ? parent : mRoot;
+    IntRect rect = (p == mRoot)
+        ? getWorkspaceRect()
+        : IntRect(0, 0, p->getRelativeRect().width, p->getRelativeRect().height);
+    EditorWorkspace* workspace = new EditorWorkspace(this, p, id, rect);
+    if (p != mRoot)
+        workspace->setAnchors(true, true, true, true);
+    return workspace;
 }
 
 MessageBox* Environment::addMessageBox(const std::string& caption, const std::string& message,

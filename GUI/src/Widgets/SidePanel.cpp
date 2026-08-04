@@ -1,4 +1,5 @@
 #include "Aurora/UI/Widgets/SidePanel.h"
+#include "Aurora/UI/Widgets/EditorWorkspace.h"
 #include "Aurora/UI/Environment.h"
 #include "Aurora/UI/Skin.h"
 #include "Aurora/Batch.h"
@@ -9,12 +10,15 @@ namespace UI
 {
 
 SidePanel::SidePanel(Environment* env, Element* parent, int id,
-                     DockSide side, int expandedWidth, const std::string& title)
+                     DockSide side, int expandedWidth, const std::string& title,
+                     SidePanelMode mode)
     : Element(env, parent, id, IntRect(0, 0, expandedWidth, 0))
     , mSide(side)
-    , mExpandedWidth(expandedWidth)
+    , mMode(mode)
+    , mExpandedWidth(Max(kMinExpandedWidth, expandedWidth))
     , mExpanded(true)
     , mHandleHovered(false)
+    , mResizing(false)
     , mContent(nullptr)
 {
     setType(ElementType::SidePanel);
@@ -22,7 +26,7 @@ SidePanel::SidePanel(Environment* env, Element* parent, int id,
 
     refreshInsets(); // sets rect + anchors; mContent still null, so it skips repositioning that
 
-    int contentX = (mSide == DockSide::Left) ? 0 : kHandleWidth;
+    int contentX = (mSide == DockSide::Left) ? 0 : handleWidth();
     int contentY = title.empty() ? 0 : kTitleRowHeight;
     // A plain Element, not one of the drawable widgets - just a container
     // to hold the caller's own widgets, with nothing of its own to draw.
@@ -54,7 +58,7 @@ void SidePanel::refreshInsets()
         }
     }
 
-    int width = mExpanded ? mExpandedWidth : kHandleWidth;
+    int width = getCurrentWidth();
     int x = (mSide == DockSide::Left) ? 0 : parentWidth - width;
     int y = topInset;
     int height = Max(0, parentHeight - topInset - bottomInset);
@@ -65,23 +69,75 @@ void SidePanel::refreshInsets()
     // resize would reflow against stale margins from before this call.
     setAnchors(mSide == DockSide::Left, true, mSide == DockSide::Right, true);
 
+}
+
+void SidePanel::setRelativeRect(const IntRect& rect)
+{
+    Element::setRelativeRect(rect);
     if (mContent)
     {
-        int contentX = (mSide == DockSide::Left) ? 0 : kHandleWidth;
+        int contentX = (mSide == DockSide::Left) ? 0 : handleWidth();
         int contentY = mText.empty() ? 0 : kTitleRowHeight;
-        mContent->setRelativeRect(IntRect(contentX, contentY, contentWidth(), height - contentY));
+        mContent->setRelativeRect(IntRect(contentX, contentY, contentWidth(),
+                                          Max(0, rect.height - contentY)));
+    }
+}
+
+void SidePanel::setVisible(bool visible)
+{
+    if (mVisible == visible)
+        return;
+    Element::setVisible(visible);
+    if (mParent && mParent->getType() == ElementType::EditorWorkspace)
+        static_cast<EditorWorkspace*>(mParent)->relayout();
+    else
+        mEnvironment->refreshDockedPanelInsets();
+}
+
+void SidePanel::setMode(SidePanelMode mode)
+{
+    if (mMode == mode)
+        return;
+    mMode = mode;
+    mResizing = false;
+    requestRelayout();
+}
+
+void SidePanel::setExpandedWidth(int width)
+{
+    int parentWidth = mParent ? mParent->getRelativeRect().width : width;
+    int maximum = Max(kMinExpandedWidth, parentWidth);
+    int clamped = Clamp(width, kMinExpandedWidth, maximum);
+    if (mExpandedWidth == clamped && mExpanded)
+        return;
+    mExpandedWidth = clamped;
+    mExpanded = true;
+    if (mContent)
+        mContent->setVisible(true);
+    requestRelayout();
+}
+
+void SidePanel::requestRelayout()
+{
+    if (mParent && mParent->getType() == ElementType::EditorWorkspace)
+        static_cast<EditorWorkspace*>(mParent)->relayout();
+    else
+    {
+        refreshInsets();
+        mEnvironment->refreshDockedPanelInsets();
     }
 }
 
 int SidePanel::contentWidth() const
 {
-    return Max(0, mRelativeRect.width - kHandleWidth);
+    return Max(0, mRelativeRect.width - handleWidth());
 }
 
 IntRect SidePanel::getHandleRect() const
 {
-    int x = (mSide == DockSide::Left) ? (mRelativeRect.width - kHandleWidth) : 0;
-    return IntRect(x, 0, kHandleWidth, mRelativeRect.height);
+    int width = handleWidth();
+    int x = (mSide == DockSide::Left) ? (mRelativeRect.width - width) : 0;
+    return IntRect(x, 0, width, mRelativeRect.height);
 }
 
 void SidePanel::setExpanded(bool expanded)
@@ -90,14 +146,10 @@ void SidePanel::setExpanded(bool expanded)
         return;
     mExpanded = expanded;
 
-    refreshInsets();
     if (mContent)
         mContent->setVisible(mExpanded);
 
-    // A BottomPanel between the left/right SidePanels narrows/widens
-    // itself based on their current width - collapsing/expanding this one
-    // just changed that.
-    mEnvironment->refreshDockedPanelInsets();
+    requestRelayout();
 }
 
 void SidePanel::toggleExpanded()
@@ -125,12 +177,43 @@ bool SidePanel::onEvent(const Event& event)
             return true;
 
         case EventType::MouseReleased:
-            if (UI::isPointInside(getHandleRect(),
+            if (mResizing)
+            {
+                mResizing = false;
+                return true;
+            }
+            if (mMode == SidePanelMode::Collapsible &&
+                UI::isPointInside(getHandleRect(),
                                   event.mouseX - rectLeft(mAbsoluteRect),
                                   event.mouseY - rectTop(mAbsoluteRect)))
             {
                 toggleExpanded();
             }
+            return true;
+
+        case EventType::MousePressed:
+            if (mMode == SidePanelMode::Resizable &&
+                UI::isPointInside(getHandleRect(),
+                                  event.mouseX - rectLeft(mAbsoluteRect),
+                                  event.mouseY - rectTop(mAbsoluteRect)))
+            {
+                mEnvironment->setFocus(this);
+                mResizing = true;
+            }
+            return true;
+
+        case EventType::MouseMoved:
+            if (mResizing)
+            {
+                int width = (mSide == DockSide::Left)
+                    ? event.mouseX - rectLeft(mAbsoluteRect) + handleWidth() / 2
+                    : rectRight(mAbsoluteRect) - event.mouseX + handleWidth() / 2;
+                setExpandedWidth(width);
+            }
+            return true;
+
+        case EventType::ElementFocusLost:
+            mResizing = false;
             return true;
 
         default:
@@ -157,7 +240,7 @@ void SidePanel::draw()
     {
         Font* font = skin->getFont();
         const int fontSize = kDefaultFontSize;
-        int textX = rectLeft(mAbsoluteRect) + ((mSide == DockSide::Left) ? 8 : kHandleWidth + 8);
+        int textX = rectLeft(mAbsoluteRect) + ((mSide == DockSide::Left) ? 8 : handleWidth() + 8);
         int textY = rectTop(mAbsoluteRect) + (kTitleRowHeight - (font ? font->getLineHeight(fontSize) : 16)) / 2;
         font->drawText(batch, mText, textX, textY, fontSize, skin->getColor(DefaultColor::ButtonText));
     }
@@ -169,6 +252,19 @@ void SidePanel::draw()
     Color handleColor = mHandleHovered ? skin->getColor(DefaultColor::ActiveBorder)
                                        : skin->getColor(DefaultColor::Shadow);
     skin->draw2DRectangle(handleColor, handleAbs, &mAbsoluteClippingRect);
+
+    if (mMode == SidePanelMode::Resizable)
+    {
+        // Compact splitter grip. It resizes only this fixed slot; it never
+        // moves/reparents panels like a full docking system.
+        float cx = static_cast<float>(handleAbs.x + handleAbs.width / 2);
+        float cy = static_cast<float>(handleAbs.y + handleAbs.height / 2);
+        batch->SetColor(static_cast<unsigned char>(220), 220, 220, 255);
+        for (int offset = -6; offset <= 6; offset += 6)
+            batch->DrawCircle(cx, cy + static_cast<float>(offset), 1.2f, 6);
+        Element::draw();
+        return;
+    }
 
     // Arrow: points toward the screen edge when expanded (click to
     // collapse that way), toward the content when collapsed (click to

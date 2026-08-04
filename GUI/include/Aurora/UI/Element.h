@@ -55,6 +55,7 @@ enum class ElementType
     StatusBar,
     Panel,
     BottomPanel,
+    EditorWorkspace,
     Timer,
     CircularDial,
 };

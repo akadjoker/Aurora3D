@@ -27,9 +27,13 @@ public:
 
     virtual void draw() override;
     virtual bool onEvent(const Event& event) override;
+    virtual void setRelativeRect(const IntRect& rect) override;
+    virtual void setVisible(bool visible) override;
 
     void setExpanded(bool expanded);
     bool isExpanded() const { return mExpanded; }
+    int getExpandedHeight() const { return mExpandedHeight; }
+    int getCurrentHeight() const { return mExpanded ? mExpandedHeight : kHandleHeight; }
     void toggleExpanded();
 
     // Where to add your own widgets - sized to the panel's content area

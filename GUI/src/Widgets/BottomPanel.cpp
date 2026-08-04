@@ -1,4 +1,5 @@
 #include "Aurora/UI/Widgets/BottomPanel.h"
+#include "Aurora/UI/Widgets/EditorWorkspace.h"
 #include "Aurora/UI/Widgets/SidePanel.h"
 #include "Aurora/UI/Environment.h"
 #include "Aurora/UI/Skin.h"
@@ -81,8 +82,24 @@ void BottomPanel::refreshInsets()
     // to the bottom, keeps its own height - same trick StatusBar uses.
     setAnchors(true, false, true, true);
 
+}
+
+void BottomPanel::setRelativeRect(const IntRect& rect)
+{
+    Element::setRelativeRect(rect);
     if (mContent)
-        mContent->setRelativeRect(IntRect(0, kHandleHeight, width, contentHeight()));
+        mContent->setRelativeRect(IntRect(0, kHandleHeight, rect.width, contentHeight()));
+}
+
+void BottomPanel::setVisible(bool visible)
+{
+    if (mVisible == visible)
+        return;
+    Element::setVisible(visible);
+    if (mParent && mParent->getType() == ElementType::EditorWorkspace)
+        static_cast<EditorWorkspace*>(mParent)->relayout();
+    else
+        refreshInsets();
 }
 
 void BottomPanel::setExpanded(bool expanded)
@@ -91,16 +108,13 @@ void BottomPanel::setExpanded(bool expanded)
         return;
     mExpanded = expanded;
 
-    refreshInsets();
     if (mContent)
         mContent->setVisible(mExpanded);
 
-    // A collapse/expand changes how much horizontal space is NOT taken by
-    // this panel... no - collapsing this panel doesn't affect SidePanels,
-    // but does change what other things anchored around it might expect.
-    // Nothing else currently depends on BottomPanel, so no further refresh
-    // needed here (mirrors SidePanel::setExpanded(), which is the one
-    // that other panels - this one - actually react to).
+    if (mParent && mParent->getType() == ElementType::EditorWorkspace)
+        static_cast<EditorWorkspace*>(mParent)->relayout();
+    else
+        refreshInsets();
 }
 
 void BottomPanel::toggleExpanded()
