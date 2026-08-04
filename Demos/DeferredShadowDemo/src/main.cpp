@@ -189,7 +189,7 @@ int main(int, char**)
     camGo->lookAt(Vec3(0.0f, 10.0f, 0.0f));
     CameraComponent* cam = camGo->addComponent<CameraComponent>();
     cam->setNearClip(0.5f);
-    cam->setFarClip(700.0f);
+    cam->setFarClip(3700.0f);
     camGo->addComponent<FreeFlyComponent>()->setMoveSpeed(90.0f);
     scene.setActiveCamera(cam);
 
@@ -268,9 +268,9 @@ int main(int, char**)
             showCascades = !showCascades;
             deferred->setDebugShowCascades(showCascades);
         }
-        if (Input::IsKeyPressed(KEY_COMMA))
+        if (Input::IsKeyPressed(KEY_P))
             csm.setConstantBiasScale(std::max(0.0f, csm.getConstantBiasScale() - 0.1f));
-        if (Input::IsKeyPressed(KEY_PERIOD))
+        if (Input::IsKeyPressed(KEY_O))
             csm.setConstantBiasScale(csm.getConstantBiasScale() + 0.1f);
         if (rotateLight) lightAngle += 12.0f * dt;
 
