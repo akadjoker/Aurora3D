@@ -166,6 +166,15 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
     pass->getFragmentProgramParameters()->setNamedConstant(
         "uDebugShowCascades", mDebugShowCascades ? 1.0f : 0.0f);
 
+    // Cheap, immediate time-of-day feedback. The convolved IBL probe may be
+    // committed later, after an interactive hour edit finishes.
+    const Light* sun = rs.getSunLight();
+    const Vec3 sunDirection = sun ? sun->getDirection() : Vec3(0.0f, -1.0f, 0.0f);
+    pass->getFragmentProgramParameters()->setNamedConstant(
+        "uSunDirection", sunDirection.x, sunDirection.y, sunDirection.z);
+    pass->getFragmentProgramParameters()->setNamedConstant(
+        "uSunVisible", (sun && sun->isVisible()) ? 1.0f : 0.0f);
+
     // One ambient pass, independent of the number of lights. The shader
     // multiplies it by G-buffer albedo; the following additive light passes
     // contribute direct lighting only.

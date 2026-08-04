@@ -17,10 +17,30 @@ uniform mat4 uView;
 uniform vec3 uCameraPosition;
 uniform vec3 uAmbientColour;
 uniform float uDebugShowCascades;
+uniform vec3 uSunDirection;
+uniform float uSunVisible;
 
 #pragma include "shaders/shadow_csm.glsl"
 #pragma include "shaders/pbr_brdf.glsl"
 #pragma include "shaders/ibl_lighting.glsl"
+
+vec3 Aurora_ProceduralSky(vec3 ray)
+{
+    vec3 toSun = normalize(-uSunDirection);
+    float sunHeight = toSun.y;
+    float daylight = smoothstep(-0.08, 0.12, sunHeight) * uSunVisible;
+    float skyHeight = clamp(ray.y * 0.5 + 0.5, 0.0, 1.0);
+    float horizon = pow(max(0.0, 1.0 - abs(ray.y)), 3.0);
+    vec3 night = mix(vec3(0.002, 0.004, 0.012), vec3(0.008, 0.014, 0.035), skyHeight);
+    vec3 day = mix(vec3(0.30, 0.16, 0.07), vec3(0.025, 0.12, 0.38), skyHeight);
+    vec3 dusk = vec3(0.42, 0.11, 0.025) * horizon *
+                (1.0 - smoothstep(0.05, 0.45, abs(sunHeight)));
+    vec3 colour = mix(night, day, daylight) + dusk * uSunVisible;
+    float sunDisc = smoothstep(0.9994, 0.99985, dot(ray, toSun));
+    vec3 sunColour = mix(vec3(1.0, 0.24, 0.055), vec3(1.0, 0.82, 0.58),
+                         smoothstep(0.0, 0.45, sunHeight));
+    return colour + sunColour * sunDisc * 24.0 * daylight;
+}
 
 void main()
 {
@@ -31,7 +51,7 @@ void main()
     if (depth >= 0.999999)
     {
         vec3 ray = normalize(worldPos - uCameraPosition);
-        FragColor = vec4(uUseIBL > 0.5 ? texture(uEnvironmentMap, ray).rgb : vec3(0.0), 1.0);
+        FragColor = vec4(Aurora_ProceduralSky(ray), 1.0);
         return;
     }
 
