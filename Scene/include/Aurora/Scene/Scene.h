@@ -44,7 +44,7 @@ namespace Aurora
             // ambient colour - direction/colour animate through the same
             // Light API every other light uses (getSunLight().setDirection(...)).
             // render()/updateShadowMaps() read these directly and upload
-            // them to whichever program declares uLightDir/uLightColour/
+            // them to whichever program declares uLightDir/uSunColour/
             // uAmbient (see RenderSystem::applyPass) - callers no longer
             // build/pass a light direction or loop over materials calling
             // setNamedConstant("uLightDir", ...) themselves every frame,

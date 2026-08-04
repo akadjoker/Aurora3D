@@ -436,7 +436,7 @@ void RenderSystem::applyPass(Pass* pass)
         // AutoConstantEntry/setNamedAutoConstant system above (which would
         // need every material to register 8 uniforms per light attribute
         // individually) in favour of the same pattern already used for the
-        // uCsm* shadow uniforms and uLightDir/uLightColour/uAmbient: direct
+        // uCsm* shadow uniforms and uLightDir/uSunColour/uAmbient: direct
         // getUniformLocation() + conditional upload, cheap (cached lookup,
         // no-op for programs that don't declare the array) and needs zero
         // per-material configuration. mLights here is "this draw call's
@@ -478,7 +478,10 @@ void RenderSystem::applyPass(Pass* pass)
     // Scene-owned sun + ambient (see Scene::getSunLight()/getAmbientColour(),
     // RenderSystem::setSunLight()) - plain named uniforms (not the indexed
     // ACT_LIGHT_* array) since there's always exactly one sun, matching the
-    // uLightDir/uLightColour/uAmbient names every material shader already
+    // uLightDir/uSunColour/uAmbient names used by sun-lit materials. Keep
+    // uSunColour distinct from deferred's per-pass uLightColour: the
+    // deferred pipeline reuses one Pass for every light, and overwriting
+    // uLightColour here made every point/spot light inherit the sun colour.
     // declares. Cheap no-op for programs that don't declare them (cached
     // uniform-location lookup, same as everything else in this function).
     if (mSunLight)
@@ -489,7 +492,7 @@ void RenderSystem::applyPass(Pass* pass)
             const Vec3& d = mSunLight->getDirection();
             mBoundProgram->setUniform3f(dirLoc, d.x, d.y, d.z);
         }
-        GLint colLoc = mBoundProgram->getUniformLocation("uLightColour");
+        GLint colLoc = mBoundProgram->getUniformLocation("uSunColour");
         if (colLoc >= 0)
         {
             const Vec3& c = mSunLight->getDiffuseColour();
