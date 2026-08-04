@@ -7,7 +7,7 @@
 #include "Aurora/RenderSystem.h"
 #include "Aurora/RenderPipeline.h"
 #include "Aurora/RenderQueue.h"
-#include "Aurora/Mesh.h"
+#include "Aurora/Scene/MeshManager.h"
 #include "Aurora/Material.h"
 #include "Aurora/GpuProgram.h"
 #include "Aurora/RenderTexture.h"
@@ -21,7 +21,6 @@
 #include "SDLPlatformWindow.h"
 
 #include <chrono>
-#include <cstdint>
 #include <cstdio>
 #include <cmath>
 #include <vector>
@@ -33,14 +32,6 @@ using Clock = std::chrono::steady_clock;
 namespace
 {
 
-#pragma pack(push, 1)
-struct LitVertex
-{
-    float x, y, z;
-    float nx, ny, nz;
-};
-#pragma pack(pop)
-
 const int kInitialLights = 6;
 
 Vec3 rainbow(float hue01)
@@ -49,108 +40,6 @@ Vec3 rainbow(float hue01)
         0.5f + 0.5f * cosf(TwoPi * (hue01 + 0.0f)),
         0.5f + 0.5f * cosf(TwoPi * (hue01 + 0.3333f)),
         0.5f + 0.5f * cosf(TwoPi * (hue01 + 0.6667f)));
-}
-
-// Same arrangement as ManyLights' makeBox: one real normal per face.
-SubMesh* makeBox(Mesh* mesh, const Vec3& minCorner, const Vec3& maxCorner)
-{
-    SubMesh* sm = mesh->createSubMesh();
-    sm->useSharedVertices = false;
-    sm->vertexData->vertexCount = 24;
-    sm->indexData->indexCount = 36;
-
-    VertexDeclaration* decl = sm->vertexData->vertexDeclaration;
-    decl->addElement(0, 0, VET_FLOAT3, VES_POSITION);
-    decl->addElement(0, sizeof(float) * 3, VET_FLOAT3, VES_NORMAL);
-
-    HardwareVertexBuffer* vb = new HardwareVertexBuffer(decl->getVertexSize(0), 24, HBU_STATIC);
-    vb->lock();
-    LitVertex* v = static_cast<LitVertex*>(vb->getDataPtr());
-
-    float x0 = minCorner.x, x1 = maxCorner.x;
-    float y0 = minCorner.y, y1 = maxCorner.y;
-    float z0 = minCorner.z, z1 = maxCorner.z;
-
-    struct P { float x, y, z; };
-    P pos[24] = {
-        {x1,y0,z0},{x1,y1,z0},{x1,y1,z1},{x1,y0,z1}, // +X
-        {x0,y0,z1},{x0,y1,z1},{x0,y1,z0},{x0,y0,z0}, // -X
-        {x0,y1,z0},{x0,y1,z1},{x1,y1,z1},{x1,y1,z0}, // +Y
-        {x0,y0,z1},{x0,y0,z0},{x1,y0,z0},{x1,y0,z1}, // -Y
-        {x1,y1,z0},{x1,y0,z0},{x0,y0,z0},{x0,y1,z0}, // -Z
-        {x0,y1,z1},{x0,y0,z1},{x1,y0,z1},{x1,y1,z1}, // +Z
-    };
-    float nrm[6][3] = {
-        { 1, 0, 0}, {-1, 0, 0},
-        { 0, 1, 0}, { 0,-1, 0},
-        { 0, 0,-1}, { 0, 0, 1},
-    };
-    for (int face = 0; face < 6; ++face)
-    {
-        for (int i = 0; i < 4; ++i)
-        {
-            LitVertex& vert = v[face * 4 + i];
-            vert.x = pos[face * 4 + i].x;
-            vert.y = pos[face * 4 + i].y;
-            vert.z = pos[face * 4 + i].z;
-            vert.nx = nrm[face][0];
-            vert.ny = nrm[face][1];
-            vert.nz = nrm[face][2];
-        }
-    }
-    vb->unlock();
-    sm->vertexData->vertexBufferBinding->setBinding(0, vb);
-
-    HardwareIndexBuffer* ib = new HardwareIndexBuffer(HardwareIndexBuffer::IT_16BIT, 36, HBU_STATIC);
-    ib->lock();
-    uint16_t* idx = static_cast<uint16_t*>(ib->getDataPtr());
-    for (int face = 0; face < 6; ++face)
-    {
-        int base = face * 4;
-        // Each face's 4 verts are listed counter-clockwise as seen from
-        // OUTSIDE, so the two triangles must keep that order (0,1,2)/(0,2,3).
-        // Reversing them (0,2,1)/(0,3,2) points every geometric normal inward,
-        // which makes CULL_CLOCKWISE cull the outside of the box and show its
-        // interior instead.
-        idx[face * 6 + 0] = base + 0; idx[face * 6 + 1] = base + 1; idx[face * 6 + 2] = base + 2;
-        idx[face * 6 + 3] = base + 0; idx[face * 6 + 4] = base + 2; idx[face * 6 + 5] = base + 3;
-    }
-    ib->unlock();
-    sm->indexData->indexBuffer = ib;
-
-    return sm;
-}
-
-SubMesh* makeGroundPlane(Mesh* mesh, float halfSize)
-{
-    SubMesh* sm = mesh->createSubMesh();
-    sm->useSharedVertices = false;
-    sm->vertexData->vertexCount = 4;
-    sm->indexData->indexCount = 6;
-
-    VertexDeclaration* decl = sm->vertexData->vertexDeclaration;
-    decl->addElement(0, 0, VET_FLOAT3, VES_POSITION);
-    decl->addElement(0, sizeof(float) * 3, VET_FLOAT3, VES_NORMAL);
-
-    HardwareVertexBuffer* vb = new HardwareVertexBuffer(decl->getVertexSize(0), 4, HBU_STATIC);
-    vb->lock();
-    LitVertex* v = static_cast<LitVertex*>(vb->getDataPtr());
-    v[0] = {-halfSize, 0, -halfSize, 0, 1, 0};
-    v[1] = { halfSize, 0, -halfSize, 0, 1, 0};
-    v[2] = { halfSize, 0,  halfSize, 0, 1, 0};
-    v[3] = {-halfSize, 0,  halfSize, 0, 1, 0};
-    vb->unlock();
-    sm->vertexData->vertexBufferBinding->setBinding(0, vb);
-
-    HardwareIndexBuffer* ib = new HardwareIndexBuffer(HardwareIndexBuffer::IT_16BIT, 6, HBU_STATIC);
-    ib->lock();
-    uint16_t* idx = static_cast<uint16_t*>(ib->getDataPtr());
-    idx[0] = 0; idx[1] = 2; idx[2] = 1;
-    idx[3] = 0; idx[4] = 3; idx[5] = 2;
-    ib->unlock();
-    sm->indexData->indexBuffer = ib;
-
-    return sm;
 }
 
 } // namespace
@@ -220,9 +109,11 @@ int main(int, char**)
     forwardPass->getFragmentProgramParameters()->setNamedConstant("uAlbedo", 0.52f, 0.58f, 0.68f);
     gbufferPass->getFragmentProgramParameters()->setNamedConstant("uAlbedo", 0.52f, 0.58f, 0.68f);
 
-    Mesh* mesh = new Mesh("renderPipelineScene");
-    SubMesh* groundSM = makeGroundPlane(mesh, 220.0f);
-    SubMesh* boxSM = makeBox(mesh, Vec3(-8.0f, 0.0f, -8.0f), Vec3(8.0f, 20.0f, 8.0f));
+    Scene::MeshManager& meshManager = Scene::MeshManager::getSingleton();
+    Mesh* groundMesh = meshManager.createPlane("pipeline_ground", 440.0f, 440.0f);
+    Mesh* boxMesh = meshManager.createBox("pipeline_box", 16.0f, 20.0f, 16.0f);
+    SubMesh* groundSM = groundMesh->getSubMeshes().front();
+    SubMesh* boxSM = boxMesh->getSubMeshes().front();
 
 
     struct BoxInstance { Mat4 model; Vec3 colour; };
@@ -233,7 +124,7 @@ int main(int, char**)
     if (debugSingleBox)
     {
         BoxInstance b;
-        b.model = Mat4::Translate(0.0f, 0.0f, 0.0f);
+        b.model = Mat4::Translate(0.0f, 10.0f, 0.0f);
         b.colour = Vec3(0.8f, 0.2f, 0.2f);
         boxes.push_back(b);
     }
@@ -243,7 +134,7 @@ int main(int, char**)
         for (int gz = -gridN; gz <= gridN; ++gz)
         {
             BoxInstance b;
-            b.model = Mat4::Translate(gx * gridSpacing, 0.0f, gz * gridSpacing);
+            b.model = Mat4::Translate(gx * gridSpacing, 10.0f, gz * gridSpacing);
             float hue = (gx + gridN) / static_cast<float>(2 * gridN) + (gz + gridN) / static_cast<float>(2 * gridN) * 0.5f;
             b.colour = rainbow(hue) * 0.6f + Vec3(0.15f);
             boxes.push_back(b);
@@ -318,11 +209,19 @@ int main(int, char**)
 
         if (width != sceneRTWidth || height != sceneRTHeight)
         {
+            RenderTexture* newForwardSceneRT = new RenderTexture(
+                "pipeline_demo_forward_hdr", width, height, PF_RGBA16F, /*depthBuffer=*/true);
+            if (!newForwardSceneRT->create() ||
+                !deferredPipeline.resize(width, height) ||
+                !postProcess.resize(width, height))
+            {
+                newForwardSceneRT->release();
+                delete newForwardSceneRT;
+                Log::error("RenderPipelineDemo: could not create complete render targets at %dx%d", width, height);
+                break;
+            }
             if (forwardSceneRT) { forwardSceneRT->release(); delete forwardSceneRT; }
-            forwardSceneRT = new RenderTexture("pipeline_demo_forward_hdr", width, height, PF_RGBA16F, /*depthBuffer=*/true);
-            forwardSceneRT->create();
-            deferredPipeline.resize(width, height);
-            postProcess.resize(width, height);
+            forwardSceneRT = newForwardSceneRT;
             sceneRTWidth = width;
             sceneRTHeight = height;
         }
@@ -414,8 +313,7 @@ int main(int, char**)
     renderSystem.clearLights();
     for (Light* l : lights) delete l;
     MaterialManager::getSingleton().removeAll();
-    mesh->release();
-    delete mesh;
+    meshManager.removeAll();
     GpuProgramManager::getSingleton().removeAll();
     RenderTextureManager::getSingleton().removeAll();
     renderSystem.shutdown();

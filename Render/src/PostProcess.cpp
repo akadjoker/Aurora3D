@@ -360,20 +360,37 @@ void PostProcessChain::releaseTargets()
     if (mPong) { mPong->release(); delete mPong; mPong = nullptr; }
 }
 
-void PostProcessChain::resize(int width, int height)
+bool PostProcessChain::resize(int width, int height)
 {
-    if (width <= 0 || height <= 0) return;
+    if (width <= 0 || height <= 0) return false;
+    if (width == mWidth && height == mHeight && mPing && mPong) return true;
+
+    RenderTexture* newPing = new RenderTexture("pp_chain_ping", width, height, PF_RGBA16F, false);
+    if (!newPing->create())
+    {
+        newPing->release();
+        delete newPing;
+        return false;
+    }
+    RenderTexture* newPong = new RenderTexture("pp_chain_pong", width, height, PF_RGBA16F, false);
+    if (!newPong->create())
+    {
+        newPong->release();
+        delete newPong;
+        newPing->release();
+        delete newPing;
+        return false;
+    }
+
+    releaseTargets();
+    mPing = newPing;
+    mPong = newPong;
     mWidth = width;
     mHeight = height;
 
-    releaseTargets();
-    mPing = new RenderTexture("pp_chain_ping", width, height, PF_RGBA16F, false);
-    mPing->create();
-    mPong = new RenderTexture("pp_chain_pong", width, height, PF_RGBA16F, false);
-    mPong->create();
-
     for (PostProcessEffect* fx : mEffects)
         fx->resize(width, height);
+    return true;
 }
 
 void PostProcessChain::addEffect(PostProcessEffect* effect)

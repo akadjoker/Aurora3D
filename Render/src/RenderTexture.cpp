@@ -33,6 +33,12 @@ void RenderTexture::release()
 
 bool RenderTexture::create()
 {
+    if (mWidth <= 0 || mHeight <= 0)
+    {
+        Log::error("RenderTexture '%s': invalid size %dx%d", mName.c_str(), mWidth, mHeight);
+        return false;
+    }
+
     mFBO.create();
 
     // Colour texture - render targets are re-rendered every frame, so no
@@ -54,7 +60,13 @@ bool RenderTexture::create()
     }
 
     if (!mFBO.checkComplete())
+    {
+        Log::error("RenderTexture '%s': creation failed at %dx%d (format=%d, depth=%s)",
+            mName.c_str(), mWidth, mHeight, static_cast<int>(mColourFormat),
+            mDepthBuffer ? "yes" : "no");
+        FrameBufferObject::unbind();
         return false;
+    }
 
     FrameBufferObject::unbind();
     return true;

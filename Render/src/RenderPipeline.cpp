@@ -86,21 +86,41 @@ DeferredPipeline::~DeferredPipeline()
     delete mLightingPass;
 }
 
-void DeferredPipeline::resize(int width, int height)
+bool DeferredPipeline::resize(int width, int height)
 {
-    if (width <= 0 || height <= 0) return;
-    if (width == mWidth && height == mHeight) return;
+    if (width <= 0 || height <= 0) return false;
+    if (width == mWidth && height == mHeight && mGBuffer && mHDRAccum) return true;
+
+    // Allocate first and replace the live targets only after both FBOs are
+    // complete.  This prevents resize/allocation failures from leaving the
+    // renderer bound to half-created targets and producing one GL error per
+    // draw call.
+    GBuffer* newGBuffer = new GBuffer("deferred_gbuffer", width, height);
+    if (!newGBuffer->create())
+    {
+        newGBuffer->release();
+        delete newGBuffer;
+        return false;
+    }
+
+    RenderTexture* newHDRAccum = new RenderTexture("deferred_hdr", width, height, PF_RGBA16F, /*depthBuffer=*/false);
+    if (!newHDRAccum->create())
+    {
+        newHDRAccum->release();
+        delete newHDRAccum;
+        newGBuffer->release();
+        delete newGBuffer;
+        return false;
+    }
 
     if (mGBuffer) { mGBuffer->release(); delete mGBuffer; }
-    mGBuffer = new GBuffer("deferred_gbuffer", width, height);
-    mGBuffer->create();
-
     if (mHDRAccum) { mHDRAccum->release(); delete mHDRAccum; }
-    mHDRAccum = new RenderTexture("deferred_hdr", width, height, PF_RGBA16F, /*depthBuffer=*/false);
-    mHDRAccum->create();
+    mGBuffer = newGBuffer;
+    mHDRAccum = newHDRAccum;
 
     mWidth = width;
     mHeight = height;
+    return true;
 }
 
 void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
@@ -113,6 +133,10 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
     rs.clear(true, true, false);
     for (const RenderQueueItem& item : queue.getOpaque())
     {
+        // The G-buffer vertex shader needs the same per-object palette as
+        // forward rendering. Omitting this drew animated meshes in bind pose
+        // whenever the pipeline changed to deferred.
+        ApplyItemBones(rs, item);
         rs.setModel(item.worldMatrix);
         rs.renderSubMesh(item.subMesh, item.material, Technique::SCHEME_GBUFFER, false);
     }

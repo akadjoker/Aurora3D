@@ -9,6 +9,36 @@
 namespace Aurora
 {
 
+namespace
+{
+const char* framebufferStatusName(GLenum status)
+{
+    switch (status)
+    {
+        case GL_FRAMEBUFFER_COMPLETE: return "GL_FRAMEBUFFER_COMPLETE";
+#ifdef GL_FRAMEBUFFER_UNDEFINED
+        case GL_FRAMEBUFFER_UNDEFINED: return "GL_FRAMEBUFFER_UNDEFINED";
+#endif
+        case GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT: return "GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT";
+        case GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT: return "GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT";
+#ifdef GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER
+        case GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER: return "GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER";
+#endif
+#ifdef GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER
+        case GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER: return "GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER";
+#endif
+        case GL_FRAMEBUFFER_UNSUPPORTED: return "GL_FRAMEBUFFER_UNSUPPORTED";
+#ifdef GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE
+        case GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE: return "GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE";
+#endif
+#ifdef GL_FRAMEBUFFER_INCOMPLETE_LAYER_TARGETS
+        case GL_FRAMEBUFFER_INCOMPLETE_LAYER_TARGETS: return "GL_FRAMEBUFFER_INCOMPLETE_LAYER_TARGETS";
+#endif
+        default: return "unknown framebuffer status";
+    }
+}
+}
+
 void FrameBufferObject::create()
 {
     if (!mFBO)
@@ -72,7 +102,9 @@ bool FrameBufferObject::checkComplete() const
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     if (status != GL_FRAMEBUFFER_COMPLETE)
     {
-        Log::error("FrameBufferObject incomplete: %d", status);
+        Log::error("FrameBufferObject %u incomplete at %dx%d: %s (0x%04X)",
+            mFBO, mWidth, mHeight, framebufferStatusName(status),
+            static_cast<unsigned int>(status));
         return false;
     }
     return true;

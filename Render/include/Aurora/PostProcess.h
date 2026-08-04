@@ -194,7 +194,9 @@ public:
 
     // width/height should match the scene RenderTexture the caller renders
     // the opaque scene into. Also resizes every effect currently in the chain.
-    void resize(int width, int height);
+    // Returns false and keeps the previous valid ping/pong targets if the
+    // requested targets cannot be created completely.
+    bool resize(int width, int height);
 
     // Takes ownership.
     void addEffect(PostProcessEffect* effect);

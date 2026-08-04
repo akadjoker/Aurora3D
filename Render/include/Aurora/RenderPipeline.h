@@ -63,7 +63,9 @@ public:
 
     // (Re)allocates the GBuffer + HDR accumulation buffer. Call once up
     // front and again on every resize.
-    void resize(int width, int height);
+    // Returns false without discarding the last valid targets when the GPU
+    // cannot allocate a complete framebuffer for the requested size.
+    bool resize(int width, int height);
 
     // Flat fill light so surfaces facing away from every light aren't pure
     // black; there's no separate ambient/GI pass.
