@@ -70,6 +70,8 @@ public:
     // Flat fill light so surfaces facing away from every light aren't pure
     // black; there's no separate ambient/GI pass.
     void setAmbientColour(const Vec3& colour) { mAmbient = colour; }
+    void setDebugShowCascades(bool show) { mDebugShowCascades = show; }
+    bool getDebugShowCascades() const { return mDebugShowCascades; }
 
     void render(RenderSystem& rs, RenderQueue& queue) override;
 
@@ -84,6 +86,7 @@ private:
     RenderTexture* mHDRAccum;
     FullscreenPass* mLightingPass;
     Vec3 mAmbient;
+    bool mDebugShowCascades;
     int mWidth, mHeight;
 };
 

@@ -18,7 +18,7 @@ uniform float uUseNormalTex;
 uniform sampler2D uSpecularTex;
 uniform float uUseSpecularTex;
 uniform vec3 uLightDir;    // sun direction the light travels, normalized - shadowed via Aurora_SampleCSM
-uniform vec3 uLightColour;
+uniform vec3 uSunColour;
 uniform vec3 uAmbient;
 uniform vec3 uCameraPosition;
 
@@ -79,7 +79,7 @@ void main()
     float shadow = Aurora_SampleCSM(vWorldPos, n, l, vViewDepth);
 
     vec3 ambient = baseColour * uAmbient;
-    vec3 diffuse = baseColour * uLightColour * ndotl * shadow;
+    vec3 diffuse = baseColour * uSunColour * ndotl * shadow;
 
     // Every other light in the scene (point/spot LightComponents), already
     // culled to the ones that actually matter to this object on the CPU

@@ -140,7 +140,7 @@ public:
 
     // The Scene's single directional sun + ambient colour (see
     // Scene::getSunLight()/getAmbientColour()) - uploaded to uLightDir/
-    // uLightColour/uAmbient by applyPass() whenever the bound program
+    // uSunColour/uAmbient by applyPass() whenever the bound program
     // declares them, same dedup-free "cheap uniform-location lookup, skip
     // if not found" pattern the per-draw light-array loop already uses.
     // Non-owning: Scene keeps living past any one RenderSystem::render() call.

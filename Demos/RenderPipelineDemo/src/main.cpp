@@ -60,7 +60,11 @@ int main(int, char**)
 #ifndef AURORA_RENDER_DEMO_ASSET_DIR
 #define AURORA_RENDER_DEMO_ASSET_DIR "Demos/RenderPipelineDemo"
 #endif
+#ifndef AURORA_ENGINE_ASSET_DIR
+#define AURORA_ENGINE_ASSET_DIR "assets"
+#endif
     FileSystem::getSingleton().addSearchPath(std::string(AURORA_RENDER_DEMO_ASSET_DIR) + "/shaders");
+    FileSystem::getSingleton().addSearchPath(AURORA_ENGINE_ASSET_DIR);
 
     // ----- Forward material (lit.vert/frag - ACT_LIGHT_* uniform arrays, capped at AURORA_MAX_LIGHTS) -----
     std::string litVs = FileSystem::getSingleton().readText("lit.vert");
@@ -177,8 +181,8 @@ int main(int, char**)
     RenderTexture* forwardSceneRT = nullptr;
     int sceneRTWidth = 0, sceneRTHeight = 0;
 
-    PostProcessChain postProcess;
-    postProcess.addEffect(new ToneMapEffect());
+    PostProcessChain* postProcess = new PostProcessChain();
+    postProcess->addEffect(new ToneMapEffect());
 
     Log::info("RenderPipelineDemo: one material, Forward + GBuffer techniques, %zu lights, %zu boxes. T: switch pipeline",
         lights.size(), boxes.size());
@@ -213,7 +217,7 @@ int main(int, char**)
                 "pipeline_demo_forward_hdr", width, height, PF_RGBA16F, /*depthBuffer=*/true);
             if (!newForwardSceneRT->create() ||
                 !deferredPipeline.resize(width, height) ||
-                !postProcess.resize(width, height))
+                !postProcess->resize(width, height))
             {
                 newForwardSceneRT->release();
                 delete newForwardSceneRT;
@@ -273,7 +277,7 @@ int main(int, char**)
             depthTex = forwardSceneRT->getDepthTexture();
         }
 
-        postProcess.render(renderSystem, colourTex, depthTex, width, height);
+        postProcess->render(renderSystem, colourTex, depthTex, width, height);
 
         static float fpsAccum = 0.0f;
         static int fpsFrames = 0;
@@ -310,6 +314,7 @@ int main(int, char**)
 
     batch.Shutdown();
     if (forwardSceneRT) { forwardSceneRT->release(); delete forwardSceneRT; }
+    delete postProcess;
     renderSystem.clearLights();
     for (Light* l : lights) delete l;
     MaterialManager::getSingleton().removeAll();

@@ -292,6 +292,7 @@ target_include_directories(RenderPipelineDemo PRIVATE
 )
 target_compile_definitions(RenderPipelineDemo PRIVATE
     AURORA_RENDER_DEMO_ASSET_DIR="${RENDER_PIPELINE_DEMO_DIR}"
+    AURORA_ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
 )
 target_link_libraries(RenderPipelineDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
 
@@ -310,3 +311,21 @@ target_compile_definitions(RenderShadowDemo PRIVATE
     AURORA_SHADOW_DEMO_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
 )
 target_link_libraries(RenderShadowDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
+
+# DeferredShadowDemo - validates that the directional deferred-light pass
+# samples the same Scene-owned CSM as Forward while local point lights remain
+# independent, unshadowed effect lights.
+set(DEFERRED_SHADOW_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/DeferredShadowDemo)
+add_executable(DeferredShadowDemo
+    ${DEFERRED_SHADOW_DEMO_DIR}/src/main.cpp
+)
+target_include_directories(DeferredShadowDemo PRIVATE
+    ${PLATFORM_DIR}/src/SDL
+    ${SDL2_INCLUDE_DIRS}
+    ${SCENE_DIR}/src
+)
+target_compile_definitions(DeferredShadowDemo PRIVATE
+    AURORA_SHADOW_DEMO_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    AURORA_PIPELINE_SHADER_DIR="${RENDER_PIPELINE_DEMO_DIR}/shaders"
+)
+target_link_libraries(DeferredShadowDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
