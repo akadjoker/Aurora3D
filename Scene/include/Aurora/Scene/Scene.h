@@ -60,9 +60,6 @@ namespace Aurora
             void setSunHour(float hours);
             float getSunHour() const { return mSunHour; }
             static Vec3 sunDirectionFromHour(float hours);
-            void setSunColours(const Vec3 &dayColour, const Vec3 &horizonColour);
-            const Vec3 &getSunDayColour() const { return mSunDayColour; }
-            const Vec3 &getSunHorizonColour() const { return mSunHorizonColour; }
 
             void setAmbientColour(const Vec3 &c) { mAmbientColour = c; }
             const Vec3 &getAmbientColour() const { return mAmbientColour; }
@@ -215,7 +212,6 @@ namespace Aurora
 
         private:
             void applyPendingRemoves();
-            void updateSunAppearance();
 
             // Syncs each active LightComponent's Light position/direction
             // from its owner's world transform, then collects it into a
@@ -297,8 +293,6 @@ namespace Aurora
             // hardcoding individually before this existed.
             Light mSunLight{LT_DIRECTIONAL};
             float mSunHour = 12.0f;
-            Vec3 mSunDayColour{1.0f, 0.96f, 0.88f};
-            Vec3 mSunHorizonColour{1.0f, 0.22f, 0.04f};
             Vec3 mAmbientColour{0.16f, 0.17f, 0.2f};
         };
 

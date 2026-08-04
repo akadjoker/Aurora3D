@@ -166,8 +166,8 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
     pass->getFragmentProgramParameters()->setNamedConstant(
         "uDebugShowCascades", mDebugShowCascades ? 1.0f : 0.0f);
 
-    // Cheap, immediate time-of-day feedback. The convolved IBL probe may be
-    // committed later, after an interactive hour edit finishes.
+    // The procedural sky follows the Scene sun directly, matching Razor3D's
+    // lightweight set_light_dir() path: no environment rebuild is required.
     const Light* sun = rs.getSunLight();
     const Vec3 sunDirection = sun ? sun->getDirection() : Vec3(0.0f, -1.0f, 0.0f);
     pass->getFragmentProgramParameters()->setNamedConstant(

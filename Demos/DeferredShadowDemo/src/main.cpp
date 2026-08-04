@@ -38,14 +38,10 @@
 using namespace Aurora;
 using namespace Aurora::Scene;
 
-static void buildProceduralHDREnvironment(std::vector<float>& pixels, int width, int height,
-                                          const Light& sun)
+static void buildProceduralHDREnvironment(std::vector<float>& pixels, int width, int height)
 {
     pixels.resize(static_cast<size_t>(width * height * 4));
-    const Vec3 sunDirection = -sun.getDirection();
-    const float sunHeight = sunDirection.y;
-    const float daylight = sun.isVisible() ?
-        std::max(0.0f, std::min(1.0f, (sunHeight + 0.08f) / 0.20f)) : 0.0f;
+    const Vec3 sunDirection = Vec3(0.35f, 0.72f, 0.6f).normalized();
     for (int y = 0; y < height; ++y)
     {
         float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
@@ -56,22 +52,13 @@ static void buildProceduralHDREnvironment(std::vector<float>& pixels, int width,
             float longitude = (u - 0.5f) * TwoPi;
             Vec3 d(std::cos(latitude) * std::cos(longitude), std::sin(latitude),
                    std::cos(latitude) * std::sin(longitude));
-            float skyHeight = std::max(0.0f, std::min(1.0f, d.y * 0.5f + 0.5f));
             float horizon = std::pow(std::max(0.0f, 1.0f - std::fabs(d.y)), 3.0f);
-            Vec3 night = Vec3(0.002f, 0.004f, 0.012f) * (1.0f - skyHeight) +
-                         Vec3(0.008f, 0.014f, 0.035f) * skyHeight;
-            Vec3 day = Vec3(0.30f, 0.16f, 0.07f) * (1.0f - skyHeight) +
-                       Vec3(0.025f, 0.12f, 0.38f) * skyHeight;
-            float duskAmount = sun.isVisible() ?
-                std::max(0.0f, 1.0f - std::fabs(sunHeight) / 0.45f) : 0.0f;
-            Vec3 colour = night * (1.0f - daylight) + day * daylight +
-                          Vec3(0.42f, 0.11f, 0.025f) * horizon * duskAmount;
-            float sunDisc = sun.isVisible() ?
-                std::pow(std::max(d.dot(sunDirection), 0.0f), 4096.0f) * 35.0f * daylight : 0.0f;
-            float warm = std::max(0.0f, std::min(1.0f, sunHeight / 0.45f));
-            Vec3 sunColour = Vec3(1.0f, 0.24f, 0.055f) * (1.0f - warm) +
-                             Vec3(1.0f, 0.82f, 0.58f) * warm;
-            colour += sunColour * sunDisc;
+            float sky = std::max(d.y, 0.0f);
+            Vec3 colour = Vec3(0.025f, 0.035f, 0.055f) +
+                          Vec3(0.08f, 0.18f, 0.42f) * sky +
+                          Vec3(0.22f, 0.12f, 0.055f) * horizon;
+            float sun = std::pow(std::max(d.dot(sunDirection), 0.0f), 2048.0f) * 35.0f;
+            colour += Vec3(1.0f, 0.78f, 0.48f) * sun;
             size_t index = static_cast<size_t>((y * width + x) * 4);
             pixels[index + 0] = colour.x;
             pixels[index + 1] = colour.y;
@@ -103,10 +90,8 @@ int main(int, char**)
     if (!rs.initialize(window.getWidth(), window.getHeight(), /*enableGLDebug=*/true))
         return 1;
 
-    Light initialSun(LT_DIRECTIONAL);
-    initialSun.setDirection(Aurora::Scene::Scene::sunDirectionFromHour(9.0f));
     std::vector<float> environmentPixels;
-    buildProceduralHDREnvironment(environmentPixels, 512, 256, initialSun);
+    buildProceduralHDREnvironment(environmentPixels, 512, 256);
     Texture environmentSource("pipeline_demo_environment");
     environmentSource.setFilter(TFO_TRILINEAR);
     environmentSource.setAddressMode(TAM_WRAP);
@@ -301,7 +286,7 @@ int main(int, char**)
         pointLightObjects.push_back(lightGo);
     }
 
-    scene.setSunColours(Vec3(3.2f, 3.0f, 2.7f), Vec3(4.2f, 0.65f, 0.10f));
+    scene.getSunLight().setDiffuseColour(3.2f, 3.0f, 2.7f);
     scene.setAmbientColour(Vec3(0.035f, 0.04f, 0.05f));
 
     DeferredPipeline* deferred = new DeferredPipeline();
@@ -330,7 +315,6 @@ int main(int, char**)
     float sunHour = 9.0f;
     float lastDayHour = sunHour;
     scene.setSunHour(sunHour);
-    bool environmentDirty = false;
     float elapsed = 0.0f;
     bool showCascades = false;
     bool useIBL = ibl.isReady();
@@ -361,7 +345,6 @@ int main(int, char**)
                 lastDayHour = sunHour;
                 sunHour = -1.0f;
             }
-            environmentDirty = true;
         }
         if (Input::IsKeyPressed(KEY_I) && ibl.isReady())
         {
@@ -377,32 +360,12 @@ int main(int, char**)
             csm.setConstantBiasScale(std::max(0.0f, csm.getConstantBiasScale() - 0.1f));
         if (Input::IsKeyPressed(KEY_O))
             csm.setConstantBiasScale(csm.getConstantBiasScale() + 0.1f);
-        if (Input::IsKeyDown(KEY_T)) { sunHour += 2.0f * dt; environmentDirty = true; }
-        if (Input::IsKeyDown(KEY_G)) { sunHour -= 2.0f * dt; environmentDirty = true; }
+        if (Input::IsKeyDown(KEY_T)) sunHour += 2.0f * dt;
+        if (Input::IsKeyDown(KEY_G)) sunHour -= 2.0f * dt;
         scene.setSunHour(sunHour);
         sunHour = scene.getSunHour();
         if (sunHour >= 0.0f) lastDayHour = sunHour;
 
-        // Direction, CSM and the analytic sky update immediately. Commit the
-        // expensive cubemap convolutions once, when the edit is finished.
-        const bool commitEnvironment = environmentDirty &&
-            (Input::IsKeyReleased(KEY_T) || Input::IsKeyReleased(KEY_G) ||
-             Input::IsKeyPressed(KEY_L));
-        if (commitEnvironment)
-        {
-            buildProceduralHDREnvironment(
-                environmentPixels, 512, 256, scene.getSunLight());
-            const bool rebuilt = environmentSource.loadFromMemory(
-                512, 256, PF_RGBA16F, environmentPixels.data()) &&
-                ibl.create(rs, &environmentSource);
-            if (!rebuilt)
-            {
-                Log::warning("DeferredShadowDemo: time-of-day IBL rebuild failed");
-                useIBL = false;
-            }
-            rs.setImageBasedLighting((useIBL && ibl.isReady()) ? &ibl : nullptr);
-            environmentDirty = false;
-        }
 
         for (size_t i = 0; i < pointLightObjects.size(); ++i)
         {
