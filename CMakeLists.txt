@@ -293,7 +293,7 @@ target_include_directories(RenderPipelineDemo PRIVATE
 target_compile_definitions(RenderPipelineDemo PRIVATE
     AURORA_RENDER_DEMO_ASSET_DIR="${RENDER_PIPELINE_DEMO_DIR}"
 )
-target_link_libraries(RenderPipelineDemo Aurora AuroraPlatform AuroraDemoCommon)
+target_link_libraries(RenderPipelineDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
 
 # RenderShadowDemo - the same ground/box stress scene through Scene's
 # existing CSM path: four cascades for the sun plus six moving point lights.
