@@ -76,6 +76,7 @@ DeferredPipeline::DeferredPipeline()
     pass->addTextureUnit(0, nullptr, "uAlbedoTex");
     pass->addTextureUnit(1, nullptr, "uNormalTex");
     pass->addTextureUnit(2, nullptr, "uDepthTex");
+    pass->addTextureUnit(3, nullptr, "uMaterialTex");
     // Every light's contribution accumulates on top of the previous one.
     pass->setSceneBlending(SBF_ONE, SBF_ONE);
 }
@@ -156,6 +157,7 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
     pass->setTextureUnitTexture(0, mGBuffer->getAlbedoTexture());
     pass->setTextureUnitTexture(1, mGBuffer->getNormalTexture());
     pass->setTextureUnitTexture(2, mGBuffer->getDepthTexture());
+    pass->setTextureUnitTexture(3, mGBuffer->getMaterialTexture());
 
     Mat4 invViewProj = (rs.getProjection() * rs.getView()).inverted();
     pass->getFragmentProgramParameters()->setNamedConstant("uInvViewProj", invViewProj.x, 16);
@@ -225,6 +227,11 @@ Texture* DeferredPipeline::getDepthTexture() const
 Texture* DeferredPipeline::getAlbedoTexture() const
 {
     return mGBuffer ? mGBuffer->getAlbedoTexture() : nullptr;
+}
+
+Texture* DeferredPipeline::getMaterialTexture() const
+{
+    return mGBuffer ? mGBuffer->getMaterialTexture() : nullptr;
 }
 
 } // namespace Aurora

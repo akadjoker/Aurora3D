@@ -4,6 +4,7 @@ out vec4 FragColor;
 uniform sampler2D uAlbedoTex;
 uniform sampler2D uNormalTex;
 uniform sampler2D uDepthTex;
+uniform sampler2D uMaterialTex;
 uniform mat4 uInvViewProj;
 
 uniform vec3 uLightPosition;  // world space (direction, negated, for LT_DIRECTIONAL)
@@ -13,20 +14,32 @@ uniform vec4 uLightAttenuation; // range, constant, linear, quadratic
 uniform float uLightType;       // 0=point, 1=directional, 2=spot - matches Light.h's LightType
 uniform vec2 uLightSpotCos;     // x=inner cos, y=outer cos
 uniform mat4 uView;
+uniform vec3 uCameraPosition;
 uniform vec3 uAmbientColour;
 uniform float uDebugShowCascades;
 
 #pragma include "shaders/shadow_csm.glsl"
+#pragma include "shaders/pbr_brdf.glsl"
 
 void main()
 {
     float depth = texture(uDepthTex, vUV).r;
+    if (depth >= 0.999999)
+    {
+        FragColor = vec4(0.0);
+        return;
+    }
     vec4 clip = vec4(vUV * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
     vec4 worldPos4 = uInvViewProj * clip;
     vec3 worldPos = worldPos4.xyz / worldPos4.w;
 
-    vec3 albedo = texture(uAlbedoTex, vUV).rgb;
-    vec3 N = normalize(texture(uNormalTex, vUV).rgb);
+    vec4 albedoMetallic = texture(uAlbedoTex, vUV);
+    vec4 normalRoughness = texture(uNormalTex, vUV);
+    vec4 emissiveAO = texture(uMaterialTex, vUV);
+    vec3 albedo = albedoMetallic.rgb;
+    float metallic = albedoMetallic.a;
+    vec3 N = normalize(normalRoughness.rgb);
+    float roughness = normalRoughness.a;
 
     if (uDebugShowCascades > 0.5)
     {
@@ -42,7 +55,7 @@ void main()
 
     if (uLightType < -0.5)
     {
-        FragColor = vec4(albedo * uAmbientColour, 1.0);
+        FragColor = vec4(albedo * uAmbientColour * emissiveAO.a + emissiveAO.rgb, 1.0);
         return;
     }
 
@@ -77,6 +90,8 @@ void main()
         shadow = Aurora_SampleCSM(worldPos, N, uLightDirection, viewDepth);
     }
 
-    float diff = max(dot(N, L), 0.0) * shadow;
-    FragColor = vec4(albedo * uLightColour * diff * atten, 1.0);
+    vec3 V = normalize(uCameraPosition - worldPos);
+    vec3 direct = Aurora_EvaluateDirectPBR(albedo, metallic, roughness,
+                                            N, V, L, uLightColour * atten);
+    FragColor = vec4(direct * shadow, 1.0);
 }

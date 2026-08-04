@@ -1,6 +1,6 @@
 /** ****************************************************************************
   Geometry buffer render target for DeferredPipeline: opaque objects write
-  albedo + world-space normal into two colour attachments in a single
+  PBR surface data into three colour attachments in a single
   geometry pass, plus a depth texture the lighting pass uses to reconstruct
   world position. Mirrors RenderTexture's shape but with multiple colour
   attachments (MRT).
@@ -34,12 +34,14 @@ public:
 
     Texture* getAlbedoTexture() const { return mAlbedo; }
     Texture* getNormalTexture() const { return mNormal; }
+    Texture* getMaterialTexture() const { return mMaterial; }
     Texture* getDepthTexture() const { return mDepth; }
 
 private:
     FrameBufferObject mFBO;
     Texture* mAlbedo;
     Texture* mNormal;
+    Texture* mMaterial;
     Texture* mDepth;
 };
 

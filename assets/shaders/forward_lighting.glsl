@@ -21,17 +21,15 @@
 uniform vec3 uLightPosition[AURORA_MAX_LIGHTS];   // world space (direction, negated, for directional)
 uniform vec3 uLightDirection[AURORA_MAX_LIGHTS];  // world space, normalized - meaningful for spot/directional
 uniform vec3 uLightDiffuse[AURORA_MAX_LIGHTS];
-uniform vec3 uLightSpecular[AURORA_MAX_LIGHTS];
 uniform vec4 uLightAttenuation[AURORA_MAX_LIGHTS]; // range, constant, linear, quadratic
 uniform float uLightType[AURORA_MAX_LIGHTS];
 uniform vec2 uLightSpotCos[AURORA_MAX_LIGHTS];     // x=inner cos, y=outer cos
 uniform int uLightCount;
 
-// One light's contribution (diffuse+specular, Blinn-Phong - paritywith the
-// existing shading model, PBR is a separate concern layered on top later).
-// Shared between Aurora_EvaluateLights' loop (forward) and
-// deferred_light.frag's single-light pass (indexed 0, one light per call).
-vec3 Aurora_EvaluateSingleLight(int i, vec3 worldPos, vec3 normal, vec3 viewDir, vec3 albedo, float specStrength)
+// One physically based direct-light contribution. The BRDF implementation
+// is shared with deferred_light.frag through pbr_brdf.glsl.
+vec3 Aurora_EvaluateSingleLight(int i, vec3 worldPos, vec3 normal, vec3 viewDir,
+                               vec3 albedo, float metallic, float roughness)
 {
     float type = uLightType[i];
     vec3 toLight;
@@ -59,27 +57,24 @@ vec3 Aurora_EvaluateSingleLight(int i, vec3 worldPos, vec3 normal, vec3 viewDir,
         }
     }
 
-    float ndotl = max(dot(normal, toLight), 0.0);
-    vec3 diffuse = albedo * uLightDiffuse[i] * ndotl;
-
-    vec3 halfVec = normalize(toLight + viewDir);
-    float specAngle = max(dot(normal, halfVec), 0.0);
-    vec3 specular = uLightSpecular[i] * pow(specAngle, 32.0) * step(0.0001, ndotl) * specStrength;
-
-    return (diffuse + specular) * atten;
+    vec3 radiance = uLightDiffuse[i] * atten;
+    return Aurora_EvaluateDirectPBR(albedo, metallic, roughness,
+                                    normal, viewDir, toLight, radiance);
 }
 
 // Sums every light currently affecting this draw (uLightCount, already
 // culled per-object on the CPU - see file header). Ambient/ shadow are the
 // caller's own responsibility (see csm_scene.frag for how the two combine
 // with Aurora_SampleCSM).
-vec3 Aurora_EvaluateLights(vec3 worldPos, vec3 normal, vec3 viewDir, vec3 albedo, float specStrength)
+vec3 Aurora_EvaluateLights(vec3 worldPos, vec3 normal, vec3 viewDir,
+                           vec3 albedo, float metallic, float roughness)
 {
     vec3 result = vec3(0.0);
     for (int i = 0; i < AURORA_MAX_LIGHTS; ++i)
     {
         if (i >= uLightCount) break;
-        result += Aurora_EvaluateSingleLight(i, worldPos, normal, viewDir, albedo, specStrength);
+        result += Aurora_EvaluateSingleLight(i, worldPos, normal, viewDir,
+                                             albedo, metallic, roughness);
     }
     return result;
 }
