@@ -35,6 +35,7 @@ namespace Aurora
 
             constexpr u8 MCFS_POSITION = 1;
             constexpr u8 MCFS_NORMAL = 2;
+            constexpr u8 MCFS_TANGENT = 3;
             constexpr u8 MCFS_TEXCOORD = 5;
 
             constexpr u32 MCFSURF_SKINNED = 1u << 0;
@@ -334,7 +335,9 @@ namespace Aurora
                         MCFMaterialInfo m;
                         m.name = readCStr(data);
                         m.kind = data.readU8();
-                        m.baseColor = Vec3(readF32(data), readF32(data), readF32(data));
+                        m.baseColor.x = readF32(data);
+                        m.baseColor.y = readF32(data);
+                        m.baseColor.z = readF32(data);
                         m.metallic = readF32(data);
                         m.roughness = readF32(data);
                         m.specular = readF32(data);
@@ -403,25 +406,22 @@ namespace Aurora
                 // Locate POSITION/NORMAL/TEXCOORD0 inside the file's own vertex
                 // layout (CHUNK_VDCL) - authoring tools are free to order/pad
                 // fields however they like, this reader just needs to find them.
-                int posOff = -1, norOff = -1, uvOff = -1;
+                int posOff = -1, norOff = -1, uvOff = -1, tanOff = -1;
                 for (const VdclElement& e : vdcl)
                 {
                     if (e.semantic == MCFS_POSITION && posOff < 0) posOff = e.offset;
                     else if (e.semantic == MCFS_NORMAL && norOff < 0) norOff = e.offset;
                     else if (e.semantic == MCFS_TEXCOORD && e.index == 0 && uvOff < 0) uvOff = e.offset;
+                    else if (e.semantic == MCFS_TANGENT && tanOff < 0) tanOff = e.offset;
                 }
                 const u32 srcStride = rs.vbufStride > 0 ? rs.vbufStride : declStride;
                 const bool skinned = (rs.flags & MCFSURF_SKINNED) && rs.hasSkin &&
                                      rs.joints.size() == rs.vbufVCount;
 
-                // Aurora always renders POSITION+NORMAL+TEXCOORD0+TANGENT, plus
-                // (when skinned) BLEND_WEIGHTS+BLEND_INDICES, all interleaved
-                // into one VBO - unlike the reference loader's SoA/CPU-skinning
-                // layout, this is a real GPU-skinned vertex buffer. TANGENT is
-                // left zeroed here and filled in by MeshManager::generateTangents()
-                // right after the SubMesh is built (below) - the MCF format
-                // doesn't author tangents, this engine derives them the same
-                // way WavefrontObjReader falls back to generateNormals().
+                // Aurora renders POSITION+NORMAL+TEXCOORD0+TANGENT, plus (when
+                // skinned) BLEND_WEIGHTS+BLEND_INDICES, in one VBO. Preserve an
+                // authored/cached tangent channel; old MCF files without one are
+                // upgraded in memory through generateTangents() below.
                 const size_t dstStride = skinned ? (sizeof(float) * 8 + sizeof(float) * 4 + sizeof(float) * 4 + 4)
                                                   : (sizeof(float) * 8 + sizeof(float) * 4);
                 std::vector<u8> dst(dstStride * rs.vbufVCount);
@@ -456,9 +456,8 @@ namespace Aurora
                     fout[0] = px; fout[1] = py; fout[2] = pz;
                     fout[3] = nx; fout[4] = ny; fout[5] = nz;
                     fout[6] = u;  fout[7] = uvv;
-                    // fout[8..11] (TANGENT) left zeroed - filled in below by
-                    // MeshManager::generateTangents() once the whole SubMesh
-                    // (positions+normals+uv0+indices) exists to compute from.
+                    if (tanOff >= 0)
+                        std::memcpy(out + sizeof(float) * 8, row + tanOff, sizeof(float) * 4);
 
                     if (skinned)
                     {
@@ -511,7 +510,8 @@ namespace Aurora
                 sm->indexData->indexCount = rs.indices.size();
                 sm->indexData->indexBuffer = ib;
 
-                MeshManager::getSingleton().generateTangents(sm);
+                if (tanOff < 0)
+                    MeshManager::getSingleton().generateTangents(sm);
             }
 
             return true;

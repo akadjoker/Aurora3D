@@ -17,12 +17,7 @@ namespace Scene
 // obj loader's own header, which lives under src/) so callers of
 // MeshManager::load()'s 3-arg overload can build real Materials/textures
 // from it without reaching into Scene/src.
-struct ObjMaterialInfo
-{
-    std::string name;
-    std::string diffuseTexture; // relative to the .obj's own directory, empty if none
-    std::string normalTexture;  // relative to the .obj's own directory, empty if none
-};
+using ObjMaterialInfo = MeshMaterialInfo;
 
 // Owns every Mesh in the engine - creation, file loading and destruction all
 // go through here, so there's a single owner for Mesh lifetime and a single
@@ -65,6 +60,11 @@ public:
     // bigger submeshes. Pick per call based on the scene, not blindly.
     Mesh* load(const std::string& name, const std::string& filename, std::vector<ObjMaterialInfo>* outObjMaterials,
                bool objSplitByObject = true);
+
+    // Writes a static mesh to Aurora's binary Mesh Chunk Format and its
+    // attached materials to the companion `<name>.materials.json`. Loading
+    // the MCF automatically reloads that library and restores slot bindings.
+    bool save(const Mesh* mesh, const std::string& filename);
 
 
     Mesh* createBox(const std::string& name, float sx, float sy, float sz);
@@ -127,6 +127,7 @@ private:
     MeshManager() {}
     bool loadOgreMesh(const std::string& filename, Mesh* outMesh);
     bool loadWavefrontObj(const std::string& filename, Mesh* outMesh, std::vector<ObjMaterialInfo>* outMaterials, bool splitByObject);
+    bool loadMCF(const std::string& filename, Mesh* outMesh);
 
     std::map<std::string, Mesh*> mMeshes;
     std::map<std::string, SkeletalMesh*> mSkeletalMeshes;

@@ -117,8 +117,13 @@ void parseMtl(const std::string& text, std::vector<ObjMaterialInfo>& out)
             std::string name;
             std::getline(ls, name);
             while (!name.empty() && name.front() == ' ') name.erase(name.begin());
-            out.push_back(ObjMaterialInfo{name, "", ""});
+            out.push_back(ObjMaterialInfo());
+            out.back().name = name;
             cur = &out.back();
+        }
+        else if (cur && key == "Kd")
+        {
+            ls >> cur->baseColor.x >> cur->baseColor.y >> cur->baseColor.z;
         }
         else if (cur && key == "map_Kd")
         {
@@ -336,7 +341,8 @@ bool ReadWavefrontObj(const std::string& filename, const std::string& text,
             MeshManager::getSingleton().generateNormals(sm);
     }
 
-    if (outMaterials) *outMaterials = std::move(materials);
+    outMesh->setMaterials(materials);
+    if (outMaterials) *outMaterials = materials;
     return true;
 }
 

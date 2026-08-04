@@ -370,6 +370,83 @@ void writePass(Pass* pass, Json& pj)
     writeNamedConstants(pass->getFragmentProgramParameters(), pj["fragment_constants"]);
 }
 
+Json writeMaterialDefinition(const Material& material)
+{
+    Json root;
+    root["name"] = material.getName();
+    root["cast_shadows"] = material.getCastShadows();
+    root["receive_shadows"] = material.getReceiveShadows();
+    Json techniques = Json::array();
+    for (Technique* technique : material.getTechniques())
+    {
+        if (!technique) continue;
+        Json tj;
+        tj["scheme"] = techniqueSchemeToString(technique->getScheme());
+        if (!technique->getName().empty()) tj["name"] = technique->getName();
+        tj["passes"] = Json::array();
+        for (Pass* pass : technique->getPasses())
+        {
+            Json pj;
+            writePass(pass, pj);
+            tj["passes"].push_back(pj);
+        }
+        techniques.push_back(tj);
+    }
+    root["techniques"] = techniques;
+    return root;
+}
+
+Material* loadMaterialDefinition(const Json& root, const std::string& source)
+{
+    const std::string name = root.value("name", std::string());
+    if (name.empty())
+    {
+        Log::error("MaterialSerializer: material in '%s' has no name", source.c_str());
+        return nullptr;
+    }
+    Material* existing = MaterialManager::getSingleton().getByName(name);
+    // A library is authoritative for its slots. Replace an older in-memory
+    // definition instead of silently keeping stale techniques or textures.
+    if (existing) MaterialManager::getSingleton().remove(name);
+
+    if (!root.contains("techniques") || !root["techniques"].is_array() ||
+        root["techniques"].empty())
+    {
+        Log::error("MaterialSerializer: material '%s' in '%s' has no techniques",
+                   name.c_str(), source.c_str());
+        return nullptr;
+    }
+
+    Material* material = MaterialManager::getSingleton().create(name);
+    material->setCastShadows(root.value("cast_shadows", true));
+    material->setReceiveShadows(root.value("receive_shadows", true));
+    for (const auto& tj : root["techniques"])
+    {
+        if (!tj.contains("passes") || !tj["passes"].is_array() || tj["passes"].empty())
+        {
+            MaterialManager::getSingleton().remove(name);
+            return nullptr;
+        }
+        Technique::Scheme scheme;
+        const std::string schemeName = tj.value("scheme", std::string("default"));
+        if (!parseTechniqueScheme(schemeName, scheme) || material->getTechnique(scheme, false))
+        {
+            MaterialManager::getSingleton().remove(name);
+            return nullptr;
+        }
+        Technique* technique = material->createTechnique(scheme, tj.value("name", std::string()));
+        for (const auto& pj : tj["passes"])
+        {
+            if (!loadPass(technique, pj))
+            {
+                MaterialManager::getSingleton().remove(name);
+                return nullptr;
+            }
+        }
+    }
+    return material;
+}
+
 } // namespace
 
 Material* MaterialSerializer::load(const std::string& path)
@@ -530,6 +607,61 @@ bool MaterialSerializer::save(const Material& material, const std::string& path)
         Log::error("MaterialSerializer: failed to write '%s'", path.c_str());
         return false;
     }
+    return true;
+}
+
+bool MaterialSerializer::saveLibrary(const std::map<std::string, Material*>& materials,
+                                     const std::string& path)
+{
+    Json root;
+    root["version"] = 1;
+    root["materials"] = Json::array();
+    for (const auto& binding : materials)
+    {
+        if (!binding.second) continue;
+        Json entry;
+        entry["slot"] = binding.first;
+        entry["material"] = writeMaterialDefinition(*binding.second);
+        root["materials"].push_back(entry);
+    }
+    if (root["materials"].empty())
+    {
+        Log::error("MaterialSerializer: refusing to write empty library '%s'", path.c_str());
+        return false;
+    }
+    if (!FileSystem::getSingleton().writeText(path, root.dump(2)))
+    {
+        Log::error("MaterialSerializer: failed to write library '%s'", path.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool MaterialSerializer::loadLibrary(const std::string& path,
+                                     std::map<std::string, Material*>& outMaterials)
+{
+    const std::string text = FileSystem::getSingleton().readText(path);
+    if (text.empty()) return false;
+    Json root;
+    try { root = Json::parse(text); }
+    catch (const std::exception& e)
+    {
+        Log::error("MaterialSerializer: failed to parse library '%s': %s", path.c_str(), e.what());
+        return false;
+    }
+    if (!root.contains("materials") || !root["materials"].is_array()) return false;
+
+    std::map<std::string, Material*> loaded;
+    for (const auto& entry : root["materials"])
+    {
+        const std::string slot = entry.value("slot", std::string());
+        if (slot.empty() || !entry.contains("material")) return false;
+        Material* material = loadMaterialDefinition(entry["material"], path);
+        if (!material) return false;
+        loaded[slot] = material;
+    }
+    if (loaded.empty()) return false;
+    outMaterials.swap(loaded);
     return true;
 }
 

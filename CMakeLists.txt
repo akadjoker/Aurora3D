@@ -210,6 +210,7 @@ add_library(AuroraScene STATIC
     ${SCENE_DIR}/src/Loaders/OgreMeshReader.cpp
     ${SCENE_DIR}/src/Loaders/WavefrontObjReader.cpp
     ${SCENE_DIR}/src/Loaders/MCFReader.cpp
+    ${SCENE_DIR}/src/Loaders/MCFWriter.cpp
     ${SCENE_DIR}/src/Animation/Skeleton.cpp
     ${SCENE_DIR}/src/Animation/AnimationClip.cpp
     ${SCENE_DIR}/src/Animation/AnimationPlayer.cpp
@@ -296,6 +297,23 @@ target_compile_definitions(RenderPipelineDemo PRIVATE
     AURORA_ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
 )
 target_link_libraries(RenderPipelineDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
+
+# PBRSceneDemo - real OBJ/MTL stress scene (Sponza), with the same material
+# queue switchable between Forward and Deferred using T.
+set(PBR_SCENE_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/PBRSceneDemo)
+add_executable(PBRSceneDemo
+    ${PBR_SCENE_DEMO_DIR}/src/main.cpp
+)
+target_include_directories(PBRSceneDemo PRIVATE
+    ${PLATFORM_DIR}/src/SDL
+    ${SDL2_INCLUDE_DIRS}
+    ${SCENE_DIR}/src
+)
+target_compile_definitions(PBRSceneDemo PRIVATE
+    AURORA_PBR_SCENE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    AURORA_PIPELINE_SHADER_DIR="${RENDER_PIPELINE_DEMO_DIR}/shaders"
+)
+target_link_libraries(PBRSceneDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
 
 # RenderShadowDemo - the same ground/box stress scene through Scene's
 # existing CSM path: four cascades for the sun plus six moving point lights.
