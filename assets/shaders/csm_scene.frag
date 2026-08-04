@@ -1,5 +1,6 @@
 #pragma include "shaders/shadow_csm.glsl"
 #pragma include "shaders/pbr_brdf.glsl"
+#pragma include "shaders/ibl_lighting.glsl"
 #pragma include "shaders/forward_lighting.glsl"
 
 in vec3 vWorldPos;
@@ -104,7 +105,9 @@ void main()
     vec3 viewDir = normalize(uCameraPosition - vWorldPos);
     vec3 sun = Aurora_EvaluateDirectPBR(baseColour, metallic, roughness,
         n, viewDir, -l, uSunColour) * shadow;
-    vec3 ambient = baseColour * uAmbient * ao;
+    vec3 ambient = uUseIBL > 0.5 ?
+        Aurora_EvaluateIBL(baseColour, metallic, roughness, ao, n, viewDir) :
+        baseColour * uAmbient * ao;
 
     // Every other light in the scene (point/spot LightComponents), already
     // culled to the ones that actually matter to this object on the CPU

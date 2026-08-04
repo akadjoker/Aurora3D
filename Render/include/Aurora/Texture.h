@@ -63,13 +63,22 @@ public:
     void setFilter(TextureFilter filter) { mFilter = filter; }
     void setAddressMode(TextureAddressMode mode) { mAddressMode = mode; }
 
-    bool loadFromMemory(int width, int height, PixelFormat format, const unsigned char* data);
+    bool loadFromMemory(int width, int height, PixelFormat format, const void* data);
 
     // Decodes an image file (PNG/JPG/TGA/BMP/...) via stb_image, resolved
     // through Aurora::FileSystem (same search-path convention as shaders),
     // and uploads it as PF_R8G8B8A8. Always forces 4 channels on decode so
     // callers don't need to branch on source format.
     bool loadFromFile(const std::string& name);
+
+    // Floating-point equirectangular environment source. Decoded through
+    // stb_image and uploaded without clamping HDR values.
+    bool loadHDRFromFile(const std::string& name);
+
+    // Allocates all six faces and the requested mip chain. Rendering code
+    // can attach individual faces/levels through TextureBuffer.
+    bool createCubeBuffer(int size, PixelFormat format, int mipLevels = 1);
+    void generateMipmaps();
 
     bool createDepthBuffer(int width, int height, PixelFormat depthFormat);
 
@@ -109,6 +118,7 @@ public:
     int getWidth() const { return mWidth; }
     int getHeight() const { return mHeight; }
     int getDepth() const { return mDepth; }
+    int getMipLevels() const { return mMipLevels; }
     PixelFormat getFormat() const { return mFormat; }
     const std::string& getName() const { return mName; }
 
@@ -116,7 +126,7 @@ private:
     std::string mName;
     TextureType mType;
     GLuint mTexture;
-    int mWidth, mHeight, mDepth;
+    int mWidth, mHeight, mDepth, mMipLevels;
     PixelFormat mFormat;
     TextureFilter mFilter;
     TextureAddressMode mAddressMode;

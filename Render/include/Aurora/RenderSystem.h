@@ -32,6 +32,7 @@ class Light;
 class RenderPipeline;
 class RenderQueue;
 class CascadedShadowMap;
+class ImageBasedLighting;
 
 class RenderSystem
 {
@@ -148,6 +149,10 @@ public:
     const Light* getSunLight() const { return mSunLight; }
     void setAmbientColour(const Vec3& c) { mAmbientColour = c; }
     const Vec3& getAmbientColour() const { return mAmbientColour; }
+    void setImageBasedLighting(const ImageBasedLighting* ibl) { mIBL = ibl; }
+    const ImageBasedLighting* getImageBasedLighting() const { return mIBL; }
+    void setIBLIntensity(float intensity) { mIBLIntensity = intensity < 0.0f ? 0.0f : intensity; }
+    float getIBLIntensity() const { return mIBLIntensity; }
 
     // GPU skinning bone palette for the NEXT draw call (see RenderPipeline's
     // per-item ApplyItemBones, MeshRenderer::setBonePalette) - non-owning,
@@ -251,6 +256,8 @@ private:
     int mBoneCount = 0;
     RenderPipeline* mPipeline;
     CascadedShadowMap* mShadowMap = nullptr;
+    const ImageBasedLighting* mIBL = nullptr;
+    float mIBLIntensity = 1.0f;
 
     void renderSubMeshWithPass(SubMesh* subMesh, Pass* pass);
     void renderSubMeshInstancedWithPass(SubMesh* subMesh, Pass* pass, HardwareVertexBuffer* instanceBuffer, size_t instanceCount);

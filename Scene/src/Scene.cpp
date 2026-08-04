@@ -12,6 +12,7 @@
 #include "Lighting/LightCuller.h"
 #include "Aurora/Log.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace Aurora
@@ -19,7 +20,41 @@ namespace Aurora
     namespace Scene
     {
 
-        Scene::Scene() {}
+        Scene::Scene()
+        {
+            setSunHour(mSunHour);
+        }
+
+        Vec3 Scene::sunDirectionFromHour(float hours)
+        {
+            // Same deliberately simple solar arc used by Razor3D: the sun
+            // rises on +X, crosses overhead at noon and sets on -X. Light
+            // direction is the direction the rays travel, hence the negate.
+            constexpr float TwoPi = 6.28318530717958647692f;
+            constexpr float HalfPi = 1.57079632679489661923f;
+            const float wrappedHour = std::fmod(hours, 24.0f);
+            const float angle = (wrappedHour / 24.0f) * TwoPi - HalfPi;
+            const float sunHeight = std::sin(angle);
+            const float sunX = std::cos(angle);
+            return Vec3(-sunX, -sunHeight, -0.3f).normalized();
+        }
+
+        void Scene::setSunHour(float hours)
+        {
+            if (hours < 0.0f)
+            {
+                mSunHour = -1.0f;
+                // Keep the procedural sky in its midnight state while the
+                // actual sun disc/direct light is disabled.
+                mSunLight.setDirection(sunDirectionFromHour(0.0f));
+                mSunLight.setVisible(false);
+                return;
+            }
+
+            mSunHour = std::fmod(hours, 24.0f);
+            mSunLight.setDirection(sunDirectionFromHour(mSunHour));
+            mSunLight.setVisible(true);
+        }
 
         Scene::~Scene()
         {
@@ -793,7 +828,7 @@ namespace Aurora
                                      Material *casterMaterial, float aspect, float lambda,
                                      ShadowFitMode fitMode)
         {
-            if (!mActiveCamera)
+            if (!mActiveCamera || !mSunLight.isVisible() || !mSunLight.getCastShadows())
                 return;
 
             const Vec3 &lightDir = mSunLight.getDirection();

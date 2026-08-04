@@ -65,6 +65,7 @@ void ForwardPipeline::render(RenderSystem& rs, RenderQueue& queue)
 DeferredPipeline::DeferredPipeline()
     : mGBuffer(nullptr), mHDRAccum(nullptr), mLightingPass(nullptr),
       mAmbient(0.03f, 0.03f, 0.04f), mDebugShowCascades(false),
+      mProceduralSkyEnabled(false),
       mWidth(0), mHeight(0)
 {
     // Reuses the same fullscreen-triangle vertex shader as PostProcessChain
@@ -165,6 +166,17 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
         "uAmbientColour", mAmbient.x, mAmbient.y, mAmbient.z);
     pass->getFragmentProgramParameters()->setNamedConstant(
         "uDebugShowCascades", mDebugShowCascades ? 1.0f : 0.0f);
+
+    // The procedural sky follows the Scene sun directly, matching Razor3D's
+    // lightweight set_light_dir() path: no environment rebuild is required.
+    const Light* sun = rs.getSunLight();
+    const Vec3 sunDirection = sun ? sun->getDirection() : Vec3(0.0f, -1.0f, 0.0f);
+    pass->getFragmentProgramParameters()->setNamedConstant(
+        "uSunDirection", sunDirection.x, sunDirection.y, sunDirection.z);
+    pass->getFragmentProgramParameters()->setNamedConstant(
+        "uSunVisible", (sun && sun->isVisible()) ? 1.0f : 0.0f);
+    pass->getFragmentProgramParameters()->setNamedConstant(
+        "uProceduralSkyEnabled", mProceduralSkyEnabled ? 1.0f : 0.0f);
 
     // One ambient pass, independent of the number of lights. The shader
     // multiplies it by G-buffer albedo; the following additive light passes

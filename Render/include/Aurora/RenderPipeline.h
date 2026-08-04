@@ -72,6 +72,8 @@ public:
     void setAmbientColour(const Vec3& colour) { mAmbient = colour; }
     void setDebugShowCascades(bool show) { mDebugShowCascades = show; }
     bool getDebugShowCascades() const { return mDebugShowCascades; }
+    void setProceduralSkyEnabled(bool enabled) { mProceduralSkyEnabled = enabled; }
+    bool getProceduralSkyEnabled() const { return mProceduralSkyEnabled; }
 
     void render(RenderSystem& rs, RenderQueue& queue) override;
 
@@ -90,6 +92,7 @@ private:
     FullscreenPass* mLightingPass;
     Vec3 mAmbient;
     bool mDebugShowCascades;
+    bool mProceduralSkyEnabled;
     int mWidth, mHeight;
 };
 

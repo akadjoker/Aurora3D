@@ -73,4 +73,18 @@ Named constants already round-trip through `MaterialSerializer`, so these
 properties require no special JSON schema. Deferred stores them as three MRTs:
 `albedo.rgb + metallic`, `normal.xyz + roughness`, and
 `emissive.rgb + AO`. Direct lighting uses the same Cook-Torrance GGX BRDF in
-Forward and Deferred; ambient image-based lighting is a later pipeline stage.
+Forward and Deferred; the IBL stage below supplies physically based indirect
+diffuse and specular lighting to both paths.
+
+## Image-based lighting
+
+`ImageBasedLighting::create()` converts one linear HDR equirectangular texture
+into an environment cubemap, a diffuse irradiance cubemap, a GGX-prefiltered
+specular mip chain, and a split-sum BRDF LUT. This is an explicit startup or
+editor-bake operation; normal frames only sample the finished textures.
+
+Attach the result with `RenderSystem::setImageBasedLighting()`. Forward and
+Deferred then consume the same probe automatically. Passing `nullptr` restores
+the previous ambient-colour fallback, which is also useful for diagnostics.
+Units 7–10 are reserved for irradiance, prefiltered reflections, BRDF LUT and
+the visible environment; CSM remains on unit 6.

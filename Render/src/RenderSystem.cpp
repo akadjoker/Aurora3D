@@ -15,6 +15,7 @@
 #include "Aurora/Light.h"
 #include "Aurora/RenderPipeline.h"
 #include "Aurora/Shadow/CascadedShadowMap.h"
+#include "Aurora/ImageBasedLighting.h"
 #include "Aurora/Log.h"
 #include <algorithm>
 
@@ -414,6 +415,27 @@ void RenderSystem::applyPass(Pass* pass)
     GLint useEmissiveLoc = mBoundProgram->getUniformLocation("uUseEmissiveTex");
     if (useEmissiveLoc >= 0) mBoundProgram->setUniform1f(useEmissiveLoc, haveEmissiveTex ? 1.0f : 0.0f);
 
+    GLint useIBLLoc = mBoundProgram->getUniformLocation("uUseIBL");
+    bool haveIBL = mIBL && mIBL->isReady();
+    if (useIBLLoc >= 0) mBoundProgram->setUniform1f(useIBLLoc, haveIBL ? 1.0f : 0.0f);
+    if (haveIBL)
+    {
+        const unsigned int irradianceUnit = 7;
+        const unsigned int prefilteredUnit = 8;
+        const unsigned int brdfUnit = 9;
+        const unsigned int environmentUnit = 10;
+        mIBL->getIrradianceMap()->bind(irradianceUnit);
+        mIBL->getPrefilteredMap()->bind(prefilteredUnit);
+        mIBL->getBRDFLUT()->bind(brdfUnit);
+        mIBL->getEnvironmentMap()->bind(environmentUnit);
+        mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation("uIrradianceMap"), irradianceUnit);
+        mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation("uPrefilteredMap"), prefilteredUnit);
+        mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation("uBRDFLUT"), brdfUnit);
+        mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation("uEnvironmentMap"), environmentUnit);
+        mBoundProgram->setUniform1f(mBoundProgram->getUniformLocation("uMaxReflectionLod"), mIBL->getMaxReflectionLod());
+        mBoundProgram->setUniform1f(mBoundProgram->getUniformLocation("uIBLIntensity"), mIBLIntensity);
+    }
+
     // Apply material-level parameters (uLightDir, uTime, etc.)
     mBoundProgram->bindParameters(*pass->getVertexProgramParameters());
     mBoundProgram->bindParameters(*pass->getFragmentProgramParameters());
@@ -507,7 +529,8 @@ void RenderSystem::applyPass(Pass* pass)
         if (colLoc >= 0)
         {
             const Vec3& c = mSunLight->getDiffuseColour();
-            mBoundProgram->setUniform3f(colLoc, c.x, c.y, c.z);
+            const float enabled = mSunLight->isVisible() ? 1.0f : 0.0f;
+            mBoundProgram->setUniform3f(colLoc, c.x * enabled, c.y * enabled, c.z * enabled);
         }
     }
     GLint ambLoc = mBoundProgram->getUniformLocation("uAmbient");

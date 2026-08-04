@@ -4,7 +4,7 @@
   of truth. A shadowed directional sun is combined with six moving,
   unshadowed point lights.
 
-  Keys: WASD+RMB fly, L toggles light rotation. (Cascade/heatmap debug
+  Keys: WASD+RMB fly, T/G change hour, L toggles the sun. (Cascade/heatmap debug
   overlays are Fase 6's job, not built here - this demo only proves the
   receiver shader samples real depth-texture shadows correctly.)
 **************************************************************************** */
@@ -19,6 +19,7 @@
 #include "Aurora/FileSystem.h"
 #include "Aurora/Batch.h"
 #include "Aurora/Shadow/CascadedShadowMap.h"
+#include "Aurora/ImageBasedLighting.h"
 #include "Aurora/Scene/Scene.h"
 #include "Aurora/Scene/MeshManager.h"
 #include "Aurora/Scene/Components/MeshRenderer.h"
@@ -37,10 +38,40 @@
 using namespace Aurora;
 using namespace Aurora::Scene;
 
+static void buildProceduralHDREnvironment(std::vector<float>& pixels, int width, int height)
+{
+    pixels.resize(static_cast<size_t>(width * height * 4));
+    const Vec3 sunDirection = Vec3(0.35f, 0.72f, 0.6f).normalized();
+    for (int y = 0; y < height; ++y)
+    {
+        float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+        float latitude = (v - 0.5f) * Pi;
+        for (int x = 0; x < width; ++x)
+        {
+            float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+            float longitude = (u - 0.5f) * TwoPi;
+            Vec3 d(std::cos(latitude) * std::cos(longitude), std::sin(latitude),
+                   std::cos(latitude) * std::sin(longitude));
+            float horizon = std::pow(std::max(0.0f, 1.0f - std::fabs(d.y)), 3.0f);
+            float sky = std::max(d.y, 0.0f);
+            Vec3 colour = Vec3(0.025f, 0.035f, 0.055f) +
+                          Vec3(0.08f, 0.18f, 0.42f) * sky +
+                          Vec3(0.22f, 0.12f, 0.055f) * horizon;
+            float sun = std::pow(std::max(d.dot(sunDirection), 0.0f), 2048.0f) * 35.0f;
+            colour += Vec3(1.0f, 0.78f, 0.48f) * sun;
+            size_t index = static_cast<size_t>((y * width + x) * 4);
+            pixels[index + 0] = colour.x;
+            pixels[index + 1] = colour.y;
+            pixels[index + 2] = colour.z;
+            pixels[index + 3] = 1.0f;
+        }
+    }
+}
+
 int main(int, char**)
 {
     Platform::SDLPlatformWindow window;
-    if (!window.create("DeferredShadowDemo - WASD+RMB fly, L: rotate sun", 1280, 720, /*debugContext=*/true))
+    if (!window.create("DeferredShadowDemo - T/G: hour, L: sun on/off", 1280, 720, /*debugContext=*/true))
     {
         Log::error("Failed to create window");
         return 1;
@@ -58,6 +89,18 @@ int main(int, char**)
     RenderSystem rs;
     if (!rs.initialize(window.getWidth(), window.getHeight(), /*enableGLDebug=*/true))
         return 1;
+
+    std::vector<float> environmentPixels;
+    buildProceduralHDREnvironment(environmentPixels, 512, 256);
+    Texture environmentSource("pipeline_demo_environment");
+    environmentSource.setFilter(TFO_TRILINEAR);
+    environmentSource.setAddressMode(TAM_WRAP);
+    ImageBasedLighting ibl;
+    if (!environmentSource.loadFromMemory(512, 256, PF_RGBA16F, environmentPixels.data()) ||
+        !ibl.create(rs, &environmentSource))
+        Log::warning("DeferredShadowDemo: IBL precompute failed; using ambient fallback");
+    else
+        rs.setImageBasedLighting(&ibl);
 
     // ---- Shaders/materials ----
     GpuProgramManager& gpm = GpuProgramManager::getSingleton();
@@ -248,6 +291,7 @@ int main(int, char**)
 
     DeferredPipeline* deferred = new DeferredPipeline();
     deferred->setAmbientColour(scene.getAmbientColour());
+    deferred->setProceduralSkyEnabled(true);
     rs.setRenderPipeline(deferred);
 
     PostProcessChain* postProcess = new PostProcessChain();
@@ -269,17 +313,19 @@ int main(int, char**)
     // make the comparison immediate without recompiling.
     csm.setConstantBiasScale(0.5f);
 
-    bool rotateLight = true;
-    float lightAngle = 60.0f;
+    float sunHour = 9.0f;
+    float lastDayHour = sunHour;
+    scene.setSunHour(sunHour);
     float elapsed = 0.0f;
     bool showCascades = false;
+    bool useIBL = ibl.isReady();
 
     BatchRenderer hud;
     if (!hud.Init())
         return 1;
     hud.Resize(window.getWidth(), window.getHeight());
 
-    Log::info("DeferredShadowDemo: WASD+RMB fly, L: toggle light rotation");
+    Log::info("DeferredShadowDemo: WASD+RMB fly, T/G: change hour, L: sun on/off");
 
     Aurora::Timer timer;
     while (window.isOpen())
@@ -291,7 +337,21 @@ int main(int, char**)
         window.pollEvents();
         if (window.isMinimized()) continue;
 
-        if (Input::IsKeyPressed(KEY_L)) rotateLight = !rotateLight;
+        if (Input::IsKeyPressed(KEY_L))
+        {
+            if (scene.getSunHour() < 0.0f)
+                sunHour = lastDayHour;
+            else
+            {
+                lastDayHour = sunHour;
+                sunHour = -1.0f;
+            }
+        }
+        if (Input::IsKeyPressed(KEY_I) && ibl.isReady())
+        {
+            useIBL = !useIBL;
+            rs.setImageBasedLighting(useIBL ? &ibl : nullptr);
+        }
         if (Input::IsKeyPressed(KEY_C))
         {
             showCascades = !showCascades;
@@ -301,11 +361,12 @@ int main(int, char**)
             csm.setConstantBiasScale(std::max(0.0f, csm.getConstantBiasScale() - 0.1f));
         if (Input::IsKeyPressed(KEY_O))
             csm.setConstantBiasScale(csm.getConstantBiasScale() + 0.1f);
-        if (rotateLight) lightAngle += 12.0f * dt;
+        if (Input::IsKeyDown(KEY_T)) sunHour += 2.0f * dt;
+        if (Input::IsKeyDown(KEY_G)) sunHour -= 2.0f * dt;
+        scene.setSunHour(sunHour);
+        sunHour = scene.getSunHour();
+        if (sunHour >= 0.0f) lastDayHour = sunHour;
 
-        Vec3 lightDir = Vec3(std::cos(degToRad(lightAngle)) * 0.6f, -1.0f,
-                              std::sin(degToRad(lightAngle)) * 0.6f).normalized();
-        scene.getSunLight().setDirection(lightDir);
 
         for (size_t i = 0; i < pointLightObjects.size(); ++i)
         {
@@ -340,7 +401,7 @@ int main(int, char**)
         scene.updateShadowMaps(rs, csm, casterMat, aspect);
 
         // ---- Main pass ----
-        rs.setShadowMap(&csm);
+        rs.setShadowMap(scene.getSunLight().isVisible() ? &csm : nullptr);
         rs.setRenderTarget(nullptr);
         rs.setViewport(0, 0, width, height);
         rs.setClearColor(0.45f, 0.55f, 0.7f, 1.0f);
@@ -363,9 +424,11 @@ int main(int, char**)
         hud.SetColor((unsigned char)255, (unsigned char)255, (unsigned char)255, (unsigned char)255);
         char line[160];
         RenderSystem::FrameStats fs = rs.getFrameStats();
-        std::snprintf(line, sizeof(line), "FPS %.0f | draws %zu | CSM %s [C] | bias %.2f [,/.] | sun %.0f [L]",
+        const char* sunState = (sunHour < 0.0f) ? "OFF" : "ON";
+        std::snprintf(line, sizeof(line), "FPS %.0f | draws %zu | IBL %s [I] | CSM %s [C] | bias %.2f [P/O] | sun %s %.1fh [T/G,L]",
             (dt > 0.0f) ? 1.0f / dt : 0.0f, fs.drawCalls,
-            showCascades ? "DEBUG" : "SHADED", csm.getConstantBiasScale(), lightAngle);
+            useIBL ? "ON" : "OFF", showCascades ? "DEBUG" : "SHADED",
+            csm.getConstantBiasScale(), sunState, sunHour);
         hud.DrawText(10.0f, 10.0f, 16.0f, line);
         hud.EndFrame();
         hud.DrawRenderBatch();
@@ -375,6 +438,9 @@ int main(int, char**)
 
     hud.Shutdown();
     csm.release();
+    rs.setImageBasedLighting(nullptr);
+    ibl.release();
+    environmentSource.release();
     delete postProcess;
     MaterialManager::getSingleton().removeAll();
     GpuProgramManager::getSingleton().removeAll();

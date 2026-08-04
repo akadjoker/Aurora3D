@@ -74,6 +74,7 @@ set(RENDER_SOURCES
     ${RENDER_DIR}/src/DepthBuffer.cpp
     ${RENDER_DIR}/src/RenderTexture.cpp
     ${RENDER_DIR}/src/GBuffer.cpp
+    ${RENDER_DIR}/src/ImageBasedLighting.cpp
     ${RENDER_DIR}/src/RenderTarget.cpp
     ${RENDER_DIR}/src/Viewport.cpp
     ${RENDER_DIR}/src/FrameBufferObject.cpp

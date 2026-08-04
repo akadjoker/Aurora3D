@@ -17,21 +17,54 @@ uniform mat4 uView;
 uniform vec3 uCameraPosition;
 uniform vec3 uAmbientColour;
 uniform float uDebugShowCascades;
+uniform vec3 uSunDirection;
+uniform float uSunVisible;
+uniform float uProceduralSkyEnabled;
 
 #pragma include "shaders/shadow_csm.glsl"
 #pragma include "shaders/pbr_brdf.glsl"
+#pragma include "shaders/ibl_lighting.glsl"
+
+vec3 Aurora_ProceduralSky(vec3 ray)
+{
+    vec3 toSun = normalize(-uSunDirection);
+    float sunHeight = toSun.y;
+    float daylight = smoothstep(-0.08, 0.12, sunHeight) * uSunVisible;
+    float skyHeight = clamp(ray.y * 0.5 + 0.5, 0.0, 1.0);
+    float horizon = pow(max(0.0, 1.0 - abs(ray.y)), 3.0);
+    vec3 night = mix(vec3(0.002, 0.004, 0.012), vec3(0.008, 0.014, 0.035), skyHeight);
+    vec3 day = mix(vec3(0.30, 0.16, 0.07), vec3(0.025, 0.12, 0.38), skyHeight);
+    vec3 dusk = vec3(0.42, 0.11, 0.025) * horizon *
+                (1.0 - smoothstep(0.05, 0.45, abs(sunHeight)));
+    vec3 colour = mix(night, day, daylight) + dusk * uSunVisible;
+
+    float alignment = dot(ray, toSun);
+    float sunDisc = smoothstep(0.9994, 0.99985, alignment);
+    float sunCore = smoothstep(0.99978, 0.99994, alignment);
+    float sunRing = max(sunDisc - sunCore, 0.0);
+    vec3 sunColour = mix(vec3(1.0, 0.24, 0.055), vec3(1.0, 0.82, 0.58),
+                         smoothstep(0.0, 0.45, sunHeight));
+
+    // Preserve the original bright orange ring, but keep the inner disc at
+    // lower HDR energy so ACES does not crush its changing colour to white.
+    colour += sunColour * (sunRing * 24.0 + sunCore * 4.0) * daylight;
+    return colour;
+}
 
 void main()
 {
     float depth = texture(uDepthTex, vUV).r;
-    if (depth >= 0.999999)
-    {
-        FragColor = vec4(0.0);
-        return;
-    }
     vec4 clip = vec4(vUV * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
     vec4 worldPos4 = uInvViewProj * clip;
     vec3 worldPos = worldPos4.xyz / worldPos4.w;
+    if (depth >= 0.999999)
+    {
+        vec3 ray = normalize(worldPos - uCameraPosition);
+        vec3 background = uProceduralSkyEnabled > 0.5 ?
+            Aurora_ProceduralSky(ray) : vec3(0.0);
+        FragColor = vec4(background, 1.0);
+        return;
+    }
 
     vec4 albedoMetallic = texture(uAlbedoTex, vUV);
     vec4 normalRoughness = texture(uNormalTex, vUV);
@@ -40,6 +73,7 @@ void main()
     float metallic = albedoMetallic.a;
     vec3 N = normalize(normalRoughness.rgb);
     float roughness = normalRoughness.a;
+    vec3 V = normalize(uCameraPosition - worldPos);
 
     if (uDebugShowCascades > 0.5)
     {
@@ -55,7 +89,10 @@ void main()
 
     if (uLightType < -0.5)
     {
-        FragColor = vec4(albedo * uAmbientColour * emissiveAO.a + emissiveAO.rgb, 1.0);
+        vec3 indirect = uUseIBL > 0.5 ?
+            Aurora_EvaluateIBL(albedo, metallic, roughness, emissiveAO.a, N, V) :
+            albedo * uAmbientColour * emissiveAO.a;
+        FragColor = vec4(indirect + emissiveAO.rgb, 1.0);
         return;
     }
 
@@ -90,7 +127,6 @@ void main()
         shadow = Aurora_SampleCSM(worldPos, N, uLightDirection, viewDepth);
     }
 
-    vec3 V = normalize(uCameraPosition - worldPos);
     vec3 direct = Aurora_EvaluateDirectPBR(albedo, metallic, roughness,
                                             N, V, L, uLightColour * atten);
     FragColor = vec4(direct * shadow, 1.0);
