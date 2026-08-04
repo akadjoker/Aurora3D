@@ -294,3 +294,19 @@ target_compile_definitions(RenderPipelineDemo PRIVATE
     AURORA_RENDER_DEMO_ASSET_DIR="${RENDER_PIPELINE_DEMO_DIR}"
 )
 target_link_libraries(RenderPipelineDemo Aurora AuroraPlatform AuroraDemoCommon)
+
+# RenderShadowDemo - the same ground/box stress scene through Scene's
+# existing CSM path: four cascades for the sun plus six moving point lights.
+set(RENDER_SHADOW_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/RenderShadowDemo)
+add_executable(RenderShadowDemo
+    ${RENDER_SHADOW_DEMO_DIR}/src/main.cpp
+)
+target_include_directories(RenderShadowDemo PRIVATE
+    ${PLATFORM_DIR}/src/SDL
+    ${SDL2_INCLUDE_DIRS}
+    ${SCENE_DIR}/src
+)
+target_compile_definitions(RenderShadowDemo PRIVATE
+    AURORA_SHADOW_DEMO_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+)
+target_link_libraries(RenderShadowDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
