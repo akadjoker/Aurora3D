@@ -53,7 +53,11 @@ vec3 Aurora_ProceduralSky(vec3 ray)
                  pow(max(d, 0.0), 32.0) * 0.12;
     vec3 sunColour = mix(vec3(1.0, 0.45, 0.15), vec3(1.0, 0.98, 0.92),
                          smoothstep(0.0, 0.35, sunH));
-    colour += sunColour * (disc * 1.2 + halo) * sunVis;
+    // Razor3D writes this sky directly in LDR. Aurora sends it through an
+    // HDR target, exposure and ACES, so preserve the same visible disc/halo
+    // shape with enough radiance to survive tone mapping.
+    const float sunHDRScale = 10.0;
+    colour += sunColour * (disc * 1.2 + halo) * sunVis * sunHDRScale;
     return colour;
 }
 
