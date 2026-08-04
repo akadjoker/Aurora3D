@@ -65,6 +65,7 @@ void ForwardPipeline::render(RenderSystem& rs, RenderQueue& queue)
 DeferredPipeline::DeferredPipeline()
     : mGBuffer(nullptr), mHDRAccum(nullptr), mLightingPass(nullptr),
       mAmbient(0.03f, 0.03f, 0.04f), mDebugShowCascades(false),
+      mProceduralSkyEnabled(false),
       mWidth(0), mHeight(0)
 {
     // Reuses the same fullscreen-triangle vertex shader as PostProcessChain
@@ -174,6 +175,8 @@ void DeferredPipeline::render(RenderSystem& rs, RenderQueue& queue)
         "uSunDirection", sunDirection.x, sunDirection.y, sunDirection.z);
     pass->getFragmentProgramParameters()->setNamedConstant(
         "uSunVisible", (sun && sun->isVisible()) ? 1.0f : 0.0f);
+    pass->getFragmentProgramParameters()->setNamedConstant(
+        "uProceduralSkyEnabled", mProceduralSkyEnabled ? 1.0f : 0.0f);
 
     // One ambient pass, independent of the number of lights. The shader
     // multiplies it by G-buffer albedo; the following additive light passes

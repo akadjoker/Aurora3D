@@ -291,6 +291,7 @@ int main(int, char**)
 
     DeferredPipeline* deferred = new DeferredPipeline();
     deferred->setAmbientColour(scene.getAmbientColour());
+    deferred->setProceduralSkyEnabled(true);
     rs.setRenderPipeline(deferred);
 
     PostProcessChain* postProcess = new PostProcessChain();

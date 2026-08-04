@@ -19,6 +19,7 @@ uniform vec3 uAmbientColour;
 uniform float uDebugShowCascades;
 uniform vec3 uSunDirection;
 uniform float uSunVisible;
+uniform float uProceduralSkyEnabled;
 
 #pragma include "shaders/shadow_csm.glsl"
 #pragma include "shaders/pbr_brdf.glsl"
@@ -65,7 +66,9 @@ void main()
     if (depth >= 0.999999)
     {
         vec3 ray = normalize(worldPos - uCameraPosition);
-        FragColor = vec4(Aurora_ProceduralSky(ray), 1.0);
+        vec3 background = uProceduralSkyEnabled > 0.5 ?
+            Aurora_ProceduralSky(ray) : vec3(0.0);
+        FragColor = vec4(background, 1.0);
         return;
     }
 
