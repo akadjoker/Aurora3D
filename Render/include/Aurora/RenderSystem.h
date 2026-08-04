@@ -75,6 +75,8 @@ public:
     // material's Technique (multi-pass materials, e.g. stencil shadow or
     // additive lighting, just work).
     void renderSubMesh(SubMesh* subMesh, Material* material);
+    void renderSubMesh(SubMesh* subMesh, Material* material,
+                       Technique::Scheme scheme, bool fallbackToDefault = false);
 
     // Hardware-instanced draw (Ogre's InstanceManager::HWInstancingBasic
     // technique): one draw call renders subMesh instanceCount times, with
@@ -85,7 +87,10 @@ public:
     // The Pass's vertex shader must read those instead of declaring uModel,
     // e.g. layout(location=4..7) in vec4 iModelCol0..3.
     void renderSubMeshInstanced(SubMesh* subMesh, Material* material,
-        HardwareVertexBuffer* instanceBuffer, size_t instanceCount);
+                                HardwareVertexBuffer* instanceBuffer, size_t instanceCount);
+    void renderSubMeshInstanced(SubMesh* subMesh, Material* material,
+                                HardwareVertexBuffer* instanceBuffer, size_t instanceCount,
+                                Technique::Scheme scheme, bool fallbackToDefault = false);
 
     // First free vertex attribute location after every semantic
     // VertexDeclaration/getAttribLocation() can produce (see its table) -

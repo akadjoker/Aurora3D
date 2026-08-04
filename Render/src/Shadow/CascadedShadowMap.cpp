@@ -60,7 +60,8 @@ void CascadedShadowMap::beginCascade(RenderSystem& rs, int index, const CascadeF
 {
     mCascades[index] = fit;
 
-    TextureBuffer layer(mArray->getHandle(), /*level=*/0, /*layer=*/index, mResolution, mResolution);
+    TextureBuffer layer = TextureBuffer::arrayLayer(
+        mArray->getHandle(), /*level=*/0, /*layer=*/index, mResolution, mResolution);
     mFBO.attachDepth(layer);
     mFBO.setNoColourBuffer();
     mFBO.bind();

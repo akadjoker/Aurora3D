@@ -5,6 +5,7 @@
 #include "Aurora/Texture.h"
 #include "Aurora/TextureBuffer.h"
 #include "Aurora/GLStateCacheManager.h"
+#include "Aurora/Log.h"
 
 namespace Aurora
 {
@@ -31,6 +32,12 @@ void GBuffer::release()
 
 bool GBuffer::create()
 {
+    if (mWidth <= 0 || mHeight <= 0)
+    {
+        Log::error("GBuffer '%s': invalid size %dx%d", mName.c_str(), mWidth, mHeight);
+        return false;
+    }
+
     mFBO.create();
 
     mAlbedo = new Texture(mName + "_albedo", TEX_TYPE_2D);
@@ -56,7 +63,11 @@ bool GBuffer::create()
     mFBO.attachDepth(TextureBuffer(mDepth->getHandle(), GL_TEXTURE_2D, 0, mWidth, mHeight));
 
     if (!mFBO.checkComplete())
+    {
+        Log::error("GBuffer '%s': creation failed at %dx%d", mName.c_str(), mWidth, mHeight);
+        FrameBufferObject::unbind();
         return false;
+    }
 
     FrameBufferObject::unbind();
     return true;

@@ -3,6 +3,7 @@
 **************************************************************************** */
 #include "Aurora/Platform/WindowRenderTarget.h"
 #include "Aurora/OpenGL.h"
+#include "Aurora/GLStateCacheManager.h"
 
 namespace Aurora
 {
@@ -27,7 +28,13 @@ void WindowRenderTarget::update()
 
 void WindowRenderTarget::bind()
 {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    // Keep the real GL binding and the engine cache synchronized. A raw
+    // glBindFramebuffer(0) here made a later bind of the previously active
+    // offscreen target look redundant to the cache, so it skipped the real
+    // GL call and rendered into the wrong framebuffer.
+    GLStateCacheManager& cache = GLStateCacheManager::getSingleton();
+    cache.bindGLFrameBuffer(GL_FRAMEBUFFER, 0);
+    cache.setGLViewport(0, 0, mWidth, mHeight);
 }
 
 void WindowRenderTarget::unbind()

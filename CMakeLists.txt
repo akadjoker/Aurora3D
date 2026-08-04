@@ -101,6 +101,11 @@ target_link_libraries(Aurora
     dl
 )
 
+add_executable(MaterialSmokeTest
+    ${RENDER_DIR}/tests/material_smoke_test.cpp
+)
+target_link_libraries(MaterialSmokeTest Aurora)
+
 # Aurora Platform library - the only place in the project that includes SDL2.
 add_library(AuroraPlatform STATIC
     ${PLATFORM_DIR}/src/SDL/SDLPlatformWindow.cpp
@@ -260,67 +265,6 @@ if(AURORA_INSTALL)
     install(DIRECTORY ${RENDER_INCLUDE_DIR}/Aurora DESTINATION include)
 endif()
 
-# BatchTest demo - exercises BatchRenderer: 3D grid/shapes + 2D HUD
-set(BATCHTEST_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/BatchTest)
-add_executable(BatchTest
-    ${BATCHTEST_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(BatchTest PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(BatchTest Aurora AuroraPlatform AuroraDemoCommon)
-
-# CSMArrayTest - Fase 1 smoke test for cascaded-shadow-map infrastructure:
-# GL_TEXTURE_2D_ARRAY + glFramebufferTextureLayer attach + sampler2DArray
-# read-back, in isolation from any shadow-mapping logic.
-set(CSMARRAYTEST_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/CSMArrayTest)
-add_executable(CSMArrayTest
-    ${CSMARRAYTEST_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(CSMArrayTest PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(CSMArrayTest Aurora AuroraPlatform)
-
-# CSMFitDebug - Fase 2 test for CascadedShadowMap: validates
-# PSSMSplitCalculator's formula against a printed reference and visualizes
-# FocusedShadowCameraSetup's fitted ortho box per cascade as wireframe.
-set(CSMFITDEBUG_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/CSMFitDebug)
-add_executable(CSMFitDebug
-    ${CSMFITDEBUG_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(CSMFitDebug PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(CSMFitDebug Aurora AuroraPlatform AuroraDemoCommon)
-
-# CSMSceneTest - Fase 3 end-to-end test: real Scene::updateShadowMaps() +
-# CascadedShadowMap + ForwardPipeline, ground + boxes lit and shadowed by a
-# directional light through an actual sampler2DArrayShadow depth texture.
-set(CSMSCENETEST_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/CSMSceneTest)
-add_executable(CSMSceneTest
-    ${CSMSCENETEST_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(CSMSceneTest PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(CSMSceneTest Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
-
-# GUIDemo - first test of Aurora::UI
-set(GUI_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/GUI)
-add_executable(GUIDemo
-    ${GUI_DEMO_DIR}/src/main.cpp
-)
-target_include_directories(GUIDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(GUIDemo Aurora AuroraPlatform AuroraUI)
-
 # GUISmokeTest - non-interactive Aurora::UI logic checks (id lookup,
 # ElementType tags, Menu/Toolbar z-order, context-menu open/close, text
 # alignment math). Same check()/gFailures convention as ByteArraySmokeTest/
@@ -336,104 +280,33 @@ target_include_directories(GUISmokeTest PRIVATE
 )
 target_link_libraries(GUISmokeTest Aurora AuroraPlatform AuroraUI)
 
-# scene_demo_basics - runtime smoke test for GameObject/Component/Scene
-set(SCENEDEMOBASICS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/SceneDemoBasics)
-add_executable(scene_demo_basics
-    ${SCENEDEMOBASICS_DIR}/src/main.cpp
+# RenderPipelineDemo - one scene, one material asset, two strict techniques.
+# Press T to switch between Forward and Deferred/G-buffer rendering.
+set(RENDER_PIPELINE_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/RenderPipelineDemo)
+add_executable(RenderPipelineDemo
+    ${RENDER_PIPELINE_DEMO_DIR}/src/main.cpp
 )
-target_include_directories(scene_demo_basics PRIVATE
+target_include_directories(RenderPipelineDemo PRIVATE
     ${PLATFORM_DIR}/src/SDL
     ${SDL2_INCLUDE_DIRS}
 )
-target_link_libraries(scene_demo_basics Aurora AuroraPlatform AuroraScene)
+target_compile_definitions(RenderPipelineDemo PRIVATE
+    AURORA_RENDER_DEMO_ASSET_DIR="${RENDER_PIPELINE_DEMO_DIR}"
+)
+target_link_libraries(RenderPipelineDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
 
-# SceneSerializeDemo - proves SceneSerializer (GameObject/Component -> JSON
-# and back) by building a scene in code, saving it, then rendering a second
-# Scene reloaded purely from that saved file.
-set(SCENESERIALIZEDEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/SceneSerializeDemo)
-add_executable(SceneSerializeDemo
-    ${SCENESERIALIZEDEMO_DIR}/src/main.cpp
+# RenderShadowDemo - the same ground/box stress scene through Scene's
+# existing CSM path: four cascades for the sun plus six moving point lights.
+set(RENDER_SHADOW_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/RenderShadowDemo)
+add_executable(RenderShadowDemo
+    ${RENDER_SHADOW_DEMO_DIR}/src/main.cpp
 )
-target_include_directories(SceneSerializeDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(SceneSerializeDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
-
-# ShadowsDemo - Ogre's Samples/Shadows scene (column grid + Athene) with
-# real GPU-extruded stencil shadow volumes, materials/shaders loaded as
-# assets, and Scene-based frustum culling.
-set(SHADOWSDEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/ShadowsDemo)
-add_executable(ShadowsDemo
-    ${SHADOWSDEMO_DIR}/src/main.cpp
-)
-target_include_directories(ShadowsDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(ShadowsDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
-
-# CSShadowsDemo - ShadowsDemo opened up: bigger ground, 9x9 column grid
-# instead of 5x5, to judge large-scale stencil shadow behaviour visually.
-set(CSSHADOWSDEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/CSShadowsDemo)
-add_executable(CSShadowsDemo
-    ${CSSHADOWSDEMO_DIR}/src/main.cpp
-)
-target_include_directories(CSShadowsDemo PRIVATE
+target_include_directories(RenderShadowDemo PRIVATE
     ${PLATFORM_DIR}/src/SDL
     ${SDL2_INCLUDE_DIRS}
     ${SCENE_DIR}/src
 )
-target_link_libraries(CSShadowsDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
-
-# MCFTest - headless console verification of the MCF mesh/skeleton/animation
-# loader (Scene/src/Loaders/MCFReader) - no window/SDL, just load+sample+
-# print, to catch loader bugs before trusting them in a graphical demo.
-set(MCFTEST_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/MCFTest)
-add_executable(MCFTest
-    ${MCFTEST_DEMO_DIR}/src/main.cpp
+target_compile_definitions(RenderShadowDemo PRIVATE
+    AURORA_SHADOW_DEMO_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
 )
-target_include_directories(MCFTest PRIVATE
-    ${SCENE_DIR}/src
-)
-target_link_libraries(MCFTest Aurora AuroraScene)
-
-# SandboxDemo - nobiax_modular building kit laid out to match Learning-Game-
-# AI-Programming-with-Lua's chapter_1_introduction Sandbox.lua scene (see
-# Demos/SandboxDemo/src/main.cpp's own header comment).
-set(SANDBOXDEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/SandboxDemo)
-add_executable(SandboxDemo
-    ${SANDBOXDEMO_DIR}/src/main.cpp
-)
-target_include_directories(SandboxDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-    ${SCENE_DIR}/src
-)
-target_link_libraries(SandboxDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
-
-# SponzaDemo - real Wavefront .obj level (Crytek Sponza) through the CSM
-# pipeline, stress-testing WavefrontObjReader + texturing against a big
-# multi-material mesh instead of the small procedural/column scenes.
-set(SPONZADEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/SponzaDemo)
-add_executable(SponzaDemo
-    ${SPONZADEMO_DIR}/src/main.cpp
-)
-target_include_directories(SponzaDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(SponzaDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
-
-# PowerplantDemo - second big multi-material .obj stress test (UNC
-# Powerplant), same CSM pipeline as SponzaDemo, for A/B comparison against a
-# second real-world scene instead of just Sponza.
-set(POWERPLANTDEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/PowerplantDemo)
-add_executable(PowerplantDemo
-    ${POWERPLANTDEMO_DIR}/src/main.cpp
-)
-target_include_directories(PowerplantDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
-target_link_libraries(PowerplantDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
+target_link_libraries(RenderShadowDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
