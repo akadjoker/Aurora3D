@@ -1,5 +1,6 @@
 #define MAX_LIGHTS 8
 #pragma include "shaders/pbr_brdf.glsl"
+#pragma include "shaders/ibl_lighting.glsl"
 
 in vec3 vWorldPos;
 in vec3 vNormal;
@@ -21,7 +22,9 @@ void main()
 {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCameraPosition - vWorldPos);
-    vec3 color = uAlbedo * 0.04 * clamp(uAO, 0.0, 1.0) + uEmissive;
+    vec3 color = (uUseIBL > 0.5 ?
+        Aurora_EvaluateIBL(uAlbedo, uMetallic, uRoughness, uAO, N, V) :
+        uAlbedo * 0.04 * clamp(uAO, 0.0, 1.0)) + uEmissive;
 
     for (int i = 0; i < uLightCount; ++i)
     {

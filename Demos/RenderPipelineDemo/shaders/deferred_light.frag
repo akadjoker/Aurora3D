@@ -20,18 +20,20 @@ uniform float uDebugShowCascades;
 
 #pragma include "shaders/shadow_csm.glsl"
 #pragma include "shaders/pbr_brdf.glsl"
+#pragma include "shaders/ibl_lighting.glsl"
 
 void main()
 {
     float depth = texture(uDepthTex, vUV).r;
-    if (depth >= 0.999999)
-    {
-        FragColor = vec4(0.0);
-        return;
-    }
     vec4 clip = vec4(vUV * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
     vec4 worldPos4 = uInvViewProj * clip;
     vec3 worldPos = worldPos4.xyz / worldPos4.w;
+    if (depth >= 0.999999)
+    {
+        vec3 ray = normalize(worldPos - uCameraPosition);
+        FragColor = vec4(uUseIBL > 0.5 ? texture(uEnvironmentMap, ray).rgb : vec3(0.0), 1.0);
+        return;
+    }
 
     vec4 albedoMetallic = texture(uAlbedoTex, vUV);
     vec4 normalRoughness = texture(uNormalTex, vUV);
@@ -40,6 +42,7 @@ void main()
     float metallic = albedoMetallic.a;
     vec3 N = normalize(normalRoughness.rgb);
     float roughness = normalRoughness.a;
+    vec3 V = normalize(uCameraPosition - worldPos);
 
     if (uDebugShowCascades > 0.5)
     {
@@ -55,7 +58,10 @@ void main()
 
     if (uLightType < -0.5)
     {
-        FragColor = vec4(albedo * uAmbientColour * emissiveAO.a + emissiveAO.rgb, 1.0);
+        vec3 indirect = uUseIBL > 0.5 ?
+            Aurora_EvaluateIBL(albedo, metallic, roughness, emissiveAO.a, N, V) :
+            albedo * uAmbientColour * emissiveAO.a;
+        FragColor = vec4(indirect + emissiveAO.rgb, 1.0);
         return;
     }
 
@@ -90,7 +96,6 @@ void main()
         shadow = Aurora_SampleCSM(worldPos, N, uLightDirection, viewDepth);
     }
 
-    vec3 V = normalize(uCameraPosition - worldPos);
     vec3 direct = Aurora_EvaluateDirectPBR(albedo, metallic, roughness,
                                             N, V, L, uLightColour * atten);
     FragColor = vec4(direct * shadow, 1.0);

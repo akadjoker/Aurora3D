@@ -14,10 +14,13 @@ Validates the shared cascaded-shadow path in deferred rendering.
 - The grid covers dielectric, metal, glossy, rough and HDR-emissive surfaces.
 - The PBR G-buffer stores albedo+metallic, normal+roughness and emissive+AO
   in three explicit MRT attachments; CSM remains directional-sun only.
+- Startup precomputes an HDR environment cubemap, diffuse irradiance,
+  roughness-prefiltered reflections and the split-sum BRDF LUT on the GPU.
 
 Controls:
 
 - WASD and right mouse: fly camera.
 - `L`: pause/resume sun rotation.
 - `C`: show the selected cascade colours without ambient/local-light noise.
-- `,` / `.`: decrease/increase the CSM constant-bias scale.
+- `I`: compare image-based lighting with the ambient fallback.
+- `P` / `O`: decrease/increase the CSM constant-bias scale.

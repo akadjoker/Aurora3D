@@ -6,6 +6,7 @@
 #include "Aurora/GLStateCacheManager.h"
 #include "Aurora/FileSystem.h"
 #include "Aurora/ByteArray.h"
+#include <algorithm>
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
@@ -69,7 +70,8 @@ static GLint glWrapFromAddressMode(TextureAddressMode mode)
 }
 
 Texture::Texture(const std::string& name, TextureType type)
-    : mName(name), mType(type), mTexture(0), mWidth(0), mHeight(0), mDepth(0), mFormat(PF_UNKNOWN),
+    : mName(name), mType(type), mTexture(0), mWidth(0), mHeight(0), mDepth(0),
+      mMipLevels(1), mFormat(PF_UNKNOWN),
       mFilter(TFO_TRILINEAR), mAddressMode(TAM_WRAP)
 {
 }
@@ -89,7 +91,7 @@ void Texture::release()
     }
 }
 
-bool Texture::loadFromMemory(int width, int height, PixelFormat format, const unsigned char* data)
+bool Texture::loadFromMemory(int width, int height, PixelFormat format, const void* data)
 {
     mWidth = width;
     mHeight = height;
@@ -140,6 +142,76 @@ bool Texture::loadFromFile(const std::string& name)
     bool ok = loadFromMemory(w, h, PF_R8G8B8A8, pixels);
     stbi_image_free(pixels);
     return ok;
+}
+
+bool Texture::loadHDRFromFile(const std::string& name)
+{
+    ByteArray fileData = FileSystem::getSingleton().readBinary(name);
+    if (fileData.empty())
+    {
+        Log::error("Texture::loadHDRFromFile: could not read '%s'", name.c_str());
+        return false;
+    }
+
+    int w, h, channelsInFile;
+    float* pixels = stbi_loadf_from_memory(fileData.data(), static_cast<int>(fileData.size()),
+        &w, &h, &channelsInFile, 4);
+    if (!pixels)
+    {
+        Log::error("Texture::loadHDRFromFile: decode failed for '%s': %s", name.c_str(), stbi_failure_reason());
+        return false;
+    }
+    bool ok = loadFromMemory(w, h, PF_RGBA16F, pixels);
+    stbi_image_free(pixels);
+    return ok;
+}
+
+bool Texture::createCubeBuffer(int size, PixelFormat format, int mipLevels)
+{
+    if (mType != TEX_TYPE_CUBE || size <= 0 || mipLevels <= 0)
+    {
+        Log::error("Texture::createCubeBuffer: invalid cube '%s' size=%d mips=%d",
+            mName.c_str(), size, mipLevels);
+        return false;
+    }
+
+    mWidth = size;
+    mHeight = size;
+    mDepth = 6;
+    mMipLevels = mipLevels;
+    mFormat = format;
+
+    GLenum glFormat, glType;
+    int channels;
+    GLenum internal = pixelFormatToGL(format, glFormat, glType, channels);
+    if (!mTexture) glGenTextures(1, &mTexture);
+
+    glBindTexture(GL_TEXTURE_CUBE_MAP, mTexture);
+    for (int level = 0; level < mipLevels; ++level)
+    {
+        int levelSize = std::max(1, size >> level);
+        for (int face = 0; face < 6; ++face)
+            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level, internal,
+                levelSize, levelSize, 0, glFormat, glType, nullptr);
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER,
+        mipLevels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, mipLevels - 1);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+    return true;
+}
+
+void Texture::generateMipmaps()
+{
+    if (!mTexture) return;
+    glBindTexture(mType, mTexture);
+    glGenerateMipmap(mType);
+    glBindTexture(mType, 0);
 }
 
 bool Texture::createDepthBuffer(int width, int height, PixelFormat depthFormat)
