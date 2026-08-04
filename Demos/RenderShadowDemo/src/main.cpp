@@ -168,6 +168,9 @@ int main(int, char**)
         return 1;
     }
 
+        Aurora::Scene::Scene::ShadowFitMode fitMode = Aurora::Scene::Scene::CSM_FIT_SIMPLE;
+    
+
     bool rotateLight = true;
     float lightAngle = 60.0f;
     float elapsed = 0.0f;
@@ -215,7 +218,7 @@ int main(int, char**)
         scene.update(dt);
 
         // ---- Shadow pass: fills csm's array texture, one layer per cascade ----
-        scene.updateShadowMaps(rs, csm, casterMat, aspect);
+        scene.updateShadowMaps(rs, csm, casterMat, aspect,fitMode);
 
         // ---- Main pass ----
         rs.setShadowMap(&csm);
