@@ -42,6 +42,46 @@ Vec3 rainbow(float hue01)
         0.5f + 0.5f * cosf(TwoPi * (hue01 + 0.6667f)));
 }
 
+void buildMaterialMaps(std::vector<unsigned char>& normalPixels,
+                       std::vector<unsigned char>& aoPixels,
+                       std::vector<unsigned char>& emissivePixels,
+                       int size)
+{
+    normalPixels.resize(static_cast<size_t>(size * size * 4));
+    aoPixels.resize(static_cast<size_t>(size * size * 4));
+    emissivePixels.resize(static_cast<size_t>(size * size * 4));
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x)
+        {
+            const float u = (x + 0.5f) / static_cast<float>(size);
+            const float v = (y + 0.5f) / static_cast<float>(size);
+            const float phaseX = u * TwoPi * 4.0f;
+            const float phaseY = v * TwoPi * 4.0f;
+            Vec3 n(-std::cos(phaseX) * std::sin(phaseY) * 0.55f,
+                   -std::sin(phaseX) * std::cos(phaseY) * 0.55f, 1.0f);
+            n = n.normalized();
+            const float cellU = std::fabs(std::fmod(u * 8.0f, 1.0f) - 0.5f) * 2.0f;
+            const float cellV = std::fabs(std::fmod(v * 8.0f, 1.0f) - 0.5f) * 2.0f;
+            const float seam = std::min(cellU, cellV);
+            const unsigned char ao = static_cast<unsigned char>(
+                255.0f * std::max(0.28f, std::min(1.0f, seam * 5.0f)));
+            const bool emissiveLine = (x % (size / 8) < 2) || (y % (size / 8) < 2);
+            const size_t i = static_cast<size_t>((y * size + x) * 4);
+            normalPixels[i + 0] = static_cast<unsigned char>((n.x * 0.5f + 0.5f) * 255.0f);
+            normalPixels[i + 1] = static_cast<unsigned char>((n.y * 0.5f + 0.5f) * 255.0f);
+            normalPixels[i + 2] = static_cast<unsigned char>((n.z * 0.5f + 0.5f) * 255.0f);
+            normalPixels[i + 3] = 255;
+            aoPixels[i + 0] = aoPixels[i + 1] = aoPixels[i + 2] = ao;
+            aoPixels[i + 3] = 255;
+            emissivePixels[i + 0] = emissiveLine ? 255 : 0;
+            emissivePixels[i + 1] = emissiveLine ? 110 : 0;
+            emissivePixels[i + 2] = emissiveLine ? 20 : 0;
+            emissivePixels[i + 3] = 255;
+        }
+    }
+}
+
 } // namespace
 
 int main(int, char**)
@@ -110,16 +150,38 @@ int main(int, char**)
     gbufferPass->setDepthWrite(true);
     gbufferPass->setDepthCheck(true);
     gbufferPass->setCullingMode(CULL_CLOCKWISE);
+
+    std::vector<unsigned char> normalPixels, aoPixels, emissivePixels;
+    buildMaterialMaps(normalPixels, aoPixels, emissivePixels, 128);
+    Texture normalMap("pipeline_normal_map");
+    Texture aoMap("pipeline_ao_map");
+    Texture emissiveMap("pipeline_emissive_map");
+    normalMap.setAddressMode(TAM_WRAP);
+    aoMap.setAddressMode(TAM_WRAP);
+    emissiveMap.setAddressMode(TAM_WRAP);
+    if (!normalMap.loadFromMemory(128, 128, PF_R8G8B8A8, normalPixels.data()) ||
+        !aoMap.loadFromMemory(128, 128, PF_R8G8B8A8, aoPixels.data()) ||
+        !emissiveMap.loadFromMemory(128, 128, PF_R8G8B8A8, emissivePixels.data()))
+    {
+        Log::error("RenderPipelineDemo: could not create PBR material maps");
+        return 1;
+    }
+    forwardPass->addTextureUnit(1, &normalMap, "uNormalTex");
+    forwardPass->addTextureUnit(3, &aoMap, "uAOTex");
+    forwardPass->addTextureUnit(4, &emissiveMap, "uEmissiveTex");
+    gbufferPass->addTextureUnit(1, &normalMap, "uNormalTex");
+    gbufferPass->addTextureUnit(3, &aoMap, "uAOTex");
+    gbufferPass->addTextureUnit(4, &emissiveMap, "uEmissiveTex");
     forwardPass->getFragmentProgramParameters()->setNamedConstant("uAlbedo", 0.52f, 0.58f, 0.68f);
     forwardPass->getFragmentProgramParameters()->setNamedConstant("uMetallic", 0.15f);
     forwardPass->getFragmentProgramParameters()->setNamedConstant("uRoughness", 0.35f);
     forwardPass->getFragmentProgramParameters()->setNamedConstant("uAO", 1.0f);
-    forwardPass->getFragmentProgramParameters()->setNamedConstant("uEmissive", 0.0f, 0.0f, 0.0f);
+    forwardPass->getFragmentProgramParameters()->setNamedConstant("uEmissive", 1.8f, 0.65f, 0.12f);
     gbufferPass->getFragmentProgramParameters()->setNamedConstant("uAlbedo", 0.52f, 0.58f, 0.68f);
     gbufferPass->getFragmentProgramParameters()->setNamedConstant("uMetallic", 0.15f);
     gbufferPass->getFragmentProgramParameters()->setNamedConstant("uRoughness", 0.35f);
     gbufferPass->getFragmentProgramParameters()->setNamedConstant("uAO", 1.0f);
-    gbufferPass->getFragmentProgramParameters()->setNamedConstant("uEmissive", 0.0f, 0.0f, 0.0f);
+    gbufferPass->getFragmentProgramParameters()->setNamedConstant("uEmissive", 1.8f, 0.65f, 0.12f);
 
     Scene::MeshManager& meshManager = Scene::MeshManager::getSingleton();
     Mesh* groundMesh = meshManager.createPlane("pipeline_ground", 440.0f, 440.0f);
@@ -326,6 +388,9 @@ int main(int, char**)
     renderSystem.clearLights();
     for (Light* l : lights) delete l;
     MaterialManager::getSingleton().removeAll();
+    emissiveMap.release();
+    aoMap.release();
+    normalMap.release();
     meshManager.removeAll();
     GpuProgramManager::getSingleton().removeAll();
     RenderTextureManager::getSingleton().removeAll();
