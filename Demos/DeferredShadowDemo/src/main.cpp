@@ -301,7 +301,7 @@ int main(int, char**)
         pointLightObjects.push_back(lightGo);
     }
 
-    scene.getSunLight().setDiffuseColour(3.2f, 3.0f, 2.7f);
+    scene.setSunColours(Vec3(3.2f, 3.0f, 2.7f), Vec3(4.2f, 0.65f, 0.10f));
     scene.setAmbientColour(Vec3(0.035f, 0.04f, 0.05f));
 
     DeferredPipeline* deferred = new DeferredPipeline();

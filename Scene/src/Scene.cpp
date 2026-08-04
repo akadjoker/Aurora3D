@@ -51,6 +51,36 @@ namespace Aurora
             mSunHour = std::fmod(hours, 24.0f);
             mSunLight.setDirection(sunDirectionFromHour(mSunHour));
             mSunLight.setVisible(true);
+            updateSunAppearance();
+        }
+
+        void Scene::setSunColours(const Vec3 &dayColour, const Vec3 &horizonColour)
+        {
+            mSunDayColour = dayColour;
+            mSunHorizonColour = horizonColour;
+            if (mSunHour >= 0.0f)
+                updateSunAppearance();
+        }
+
+        void Scene::updateSunAppearance()
+        {
+            // Height is positive above the horizon because Light::direction
+            // describes the direction travelled by the rays.
+            const float height = -mSunLight.getDirection().y;
+            const auto smoothStep = [](float edge0, float edge1, float x)
+            {
+                float t = std::max(0.0f, std::min(1.0f, (x - edge0) / (edge1 - edge0)));
+                return t * t * (3.0f - 2.0f * t);
+            };
+
+            const float daylight = smoothStep(-0.08f, 0.12f, height);
+            const float colourBlend = smoothStep(0.02f, 0.50f, height);
+            const Vec3 colour = mSunHorizonColour * (1.0f - colourBlend) +
+                                mSunDayColour * colourBlend;
+            mSunLight.setDiffuseColour(
+                colour.x * daylight, colour.y * daylight, colour.z * daylight);
+            mSunLight.setSpecularColour(
+                colour.x * daylight, colour.y * daylight, colour.z * daylight);
         }
 
         Scene::~Scene()
@@ -825,7 +855,9 @@ namespace Aurora
                                      Material *casterMaterial, float aspect, float lambda,
                                      ShadowFitMode fitMode)
         {
-            if (!mActiveCamera || !mSunLight.isVisible() || !mSunLight.getCastShadows())
+            const Vec3 &sunColour = mSunLight.getDiffuseColour();
+            if (!mActiveCamera || !mSunLight.isVisible() || !mSunLight.getCastShadows() ||
+                sunColour.dot(sunColour) < 0.000001f)
                 return;
 
             const Vec3 &lightDir = mSunLight.getDirection();
