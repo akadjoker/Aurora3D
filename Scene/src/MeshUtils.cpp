@@ -96,9 +96,35 @@ bool MeshManager::generateTangents(SubMesh* subMesh)
     const VertexElement* tanElem = nullptr; HardwareVertexBuffer* tanBuf = nullptr;
     const VertexElement* uvElem = nullptr;  HardwareVertexBuffer* uvBuf = nullptr;
     const VertexElement* normElem = nullptr; HardwareVertexBuffer* normBuf = nullptr;
-    if (!findElement(vd, VES_TANGENT, 0, tanElem, tanBuf)) return false;
     if (!findElement(vd, VES_TEXTURE_COORDINATES, 0, uvElem, uvBuf)) return false;
     if (!findElement(vd, VES_NORMAL, 0, normElem, normBuf)) return false;
+
+    if (!findElement(vd, VES_TANGENT, 0, tanElem, tanBuf))
+    {
+        // Tangents are derived data. Keep imported/interleaved source data
+        // untouched and add one compact stream rather than rebuilding the
+        // whole mesh just to append 16 bytes per vertex.
+        unsigned short tangentSource = 0;
+        while (vd->vertexBufferBinding->getBuffer(tangentSource))
+            ++tangentSource;
+        tanBuf = new HardwareVertexBuffer(sizeof(float) * 4, vd->vertexCount, HBU_STATIC);
+        vd->vertexBufferBinding->setBinding(tangentSource, tanBuf);
+        vd->vertexDeclaration->addElement(
+            tangentSource, 0, VET_FLOAT4, VES_TANGENT, 0);
+
+        // A declaration/binding change invalidates the cached VAO. This
+        // normally runs before first render, but runtime mesh tools are also
+        // allowed to generate tangents after a mesh has already been drawn.
+        if (vd->mVAO)
+        {
+            glDeleteVertexArrays(1, &vd->mVAO);
+            vd->mVAO = 0;
+        }
+        vd->mVaoFailed = false;
+
+        if (!findElement(vd, VES_TANGENT, 0, tanElem, tanBuf))
+            return false;
+    }
 
     std::vector<Vec3> positions;
     if (!subMesh->getPositions(positions)) return false;
