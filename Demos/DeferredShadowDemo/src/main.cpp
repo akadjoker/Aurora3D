@@ -96,6 +96,36 @@ int main(int, char**)
     litGBufferPass->setCullingMode(CULL_CLOCKWISE);
     litGBufferPass->getFragmentProgramParameters()->setNamedConstant("uAlbedo", 0.62f, 0.66f, 0.74f);
 
+    // A shared mesh does not imply a shared surface colour. Build a compact
+    // palette by cloning the complete Forward + GBuffer material, then only
+    // override each technique's albedo parameter. This also validates that
+    // material cloning preserves strict pipeline techniques.
+    const Vec3 boxColours[] = {
+        Vec3(0.72f, 0.18f, 0.12f), Vec3(0.16f, 0.48f, 0.78f),
+        Vec3(0.16f, 0.62f, 0.30f), Vec3(0.72f, 0.52f, 0.12f),
+        Vec3(0.48f, 0.20f, 0.72f), Vec3(0.12f, 0.62f, 0.66f),
+        Vec3(0.72f, 0.26f, 0.48f), Vec3(0.62f, 0.62f, 0.68f)
+    };
+    std::vector<Material*> boxMaterials;
+    litPass->getFragmentProgramParameters()->setNamedConstant(
+        "uColor", boxColours[0].x, boxColours[0].y, boxColours[0].z);
+    litGBufferPass->getFragmentProgramParameters()->setNamedConstant(
+        "uAlbedo", boxColours[0].x, boxColours[0].y, boxColours[0].z);
+    boxMaterials.push_back(litMat);
+    for (size_t i = 1; i < sizeof(boxColours) / sizeof(boxColours[0]); ++i)
+    {
+        char materialName[32];
+        std::snprintf(materialName, sizeof(materialName), "CSMLit_%zu", i);
+        Material* variant = MaterialManager::getSingleton().clone("CSMLit", materialName);
+        Pass* forwardVariant = variant->getTechnique(Technique::SCHEME_FORWARD, false)->getPasses()[0];
+        Pass* gbufferVariant = variant->getTechnique(Technique::SCHEME_GBUFFER, false)->getPasses()[0];
+        forwardVariant->getFragmentProgramParameters()->setNamedConstant(
+            "uColor", boxColours[i].x, boxColours[i].y, boxColours[i].z);
+        gbufferVariant->getFragmentProgramParameters()->setNamedConstant(
+            "uAlbedo", boxColours[i].x, boxColours[i].y, boxColours[i].z);
+        boxMaterials.push_back(variant);
+    }
+
     Material* groundMat = MaterialManager::getSingleton().create("CSMGround");
     Pass* groundPass = groundMat->createTechnique()->createPass();
     groundPass->setVertexProgram("csm_scene_vs");
@@ -148,7 +178,9 @@ int main(int, char**)
             go->setPosition(Vec3(gx * spacing, 11.0f, gz * spacing));
             MeshRenderer* mr = go->addComponent<MeshRenderer>();
             mr->setMesh(pillarMesh);
-            mr->setMaterial(litMat);
+            size_t colourIndex = static_cast<size_t>(
+                (gx + gridN) + (gz + gridN) * 3) % boxMaterials.size();
+            mr->setMaterial(boxMaterials[colourIndex]);
         }
     }
 
@@ -173,15 +205,16 @@ int main(int, char**)
         GameObject* lightGo = scene.create(name);
         Light& light = lightGo->addComponent<LightComponent>(LT_POINT)->getLight();
         float phase = TwoPi * i / 6.0f;
+        const float effectEnergy = 0.28f;
         light.setDiffuseColour(
-            0.5f + 0.5f * std::cos(phase),
-            0.5f + 0.5f * std::cos(phase + TwoPi / 3.0f),
-            0.5f + 0.5f * std::cos(phase + 2.0f * TwoPi / 3.0f));
+            effectEnergy * (0.5f + 0.5f * std::cos(phase)),
+            effectEnergy * (0.5f + 0.5f * std::cos(phase + TwoPi / 3.0f)),
+            effectEnergy * (0.5f + 0.5f * std::cos(phase + 2.0f * TwoPi / 3.0f)));
         light.setAttenuation(220.0f, 1.0f, 0.01f, 0.0015f);
         pointLightObjects.push_back(lightGo);
     }
 
-    scene.getSunLight().setDiffuseColour(1.0f, 0.97f, 0.9f);
+    scene.getSunLight().setDiffuseColour(0.72f, 0.69f, 0.62f);
     scene.setAmbientColour(Vec3(0.035f, 0.04f, 0.05f));
 
     DeferredPipeline* deferred = new DeferredPipeline();
@@ -189,7 +222,9 @@ int main(int, char**)
     rs.setRenderPipeline(deferred);
 
     PostProcessChain* postProcess = new PostProcessChain();
-    postProcess->addEffect(new ToneMapEffect());
+    ToneMapEffect* toneMap = new ToneMapEffect();
+    toneMap->setExposure(0.72f);
+    postProcess->addEffect(toneMap);
     int renderWidth = 0;
     int renderHeight = 0;
 

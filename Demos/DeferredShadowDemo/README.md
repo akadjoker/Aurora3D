@@ -8,6 +8,8 @@ Validates the shared cascaded-shadow path in deferred rendering.
   depth and samples the same CSM used by Forward materials.
 - Six moving point lights remain independent, unshadowed effect lights.
 - Materials carry both Forward and strict G-buffer techniques.
+- Eight cloned material variants prove that both techniques preserve distinct
+  surface albedos instead of relying on coloured lights to tint grey objects.
 
 Controls:
 
