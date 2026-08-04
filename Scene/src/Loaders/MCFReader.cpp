@@ -335,7 +335,9 @@ namespace Aurora
                         MCFMaterialInfo m;
                         m.name = readCStr(data);
                         m.kind = data.readU8();
-                        m.baseColor = Vec3(readF32(data), readF32(data), readF32(data));
+                        m.baseColor.x = readF32(data);
+                        m.baseColor.y = readF32(data);
+                        m.baseColor.z = readF32(data);
                         m.metallic = readF32(data);
                         m.roughness = readF32(data);
                         m.specular = readF32(data);

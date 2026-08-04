@@ -6,6 +6,7 @@
 #include "Primitives/MeshPrimitives.h"
 #include "Aurora/FileSystem.h"
 #include "Aurora/Log.h"
+#include "Aurora/Scene/MaterialSerializer.h"
 #include <cctype>
 
 namespace Aurora
@@ -60,6 +61,12 @@ std::string dirOf(const std::string& path)
 {
     size_t slash = path.find_last_of("/\\");
     return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+}
+
+std::string materialLibraryOf(const std::string& meshPath)
+{
+    const size_t dot = meshPath.find_last_of('.');
+    return (dot == std::string::npos ? meshPath : meshPath.substr(0, dot)) + ".materials.json";
 }
 } // namespace
 
@@ -167,6 +174,14 @@ Mesh* MeshManager::load(const std::string& name, const std::string& filename, st
 
 bool MeshManager::save(const Mesh* mesh, const std::string& filename)
 {
+    if (!mesh || mesh->getMaterialBindings().empty())
+    {
+        Log::error("MeshManager: mesh has no attached materials to save with '%s'", filename.c_str());
+        return false;
+    }
+    const std::string materialPath = materialLibraryOf(filename);
+    if (!MaterialSerializer::saveLibrary(mesh->getMaterialBindings(), materialPath))
+        return false;
     return WriteMCFMesh(mesh, filename);
 }
 
@@ -180,7 +195,42 @@ bool MeshManager::loadMCF(const std::string& filename, Mesh* outMesh)
     }
     std::vector<MCFMaterialInfo> materials;
     std::string skeletonLink;
-    return ReadMCFMesh(filename, data, outMesh, &materials, &skeletonLink);
+    if (!ReadMCFMesh(filename, data, outMesh, &materials, &skeletonLink))
+        return false;
+
+    std::vector<MeshMaterialInfo> meshMaterials;
+    meshMaterials.reserve(materials.size());
+    for (const MCFMaterialInfo& source : materials)
+    {
+        MeshMaterialInfo material;
+        material.name = source.name;
+        material.baseColor = source.baseColor;
+        material.metallic = source.metallic;
+        material.roughness = source.roughness;
+        for (const MCFMaterialTexture& texture : source.textures)
+        {
+            if (texture.type == 0) material.diffuseTexture = texture.path;
+            else if (texture.type == 1) material.normalTexture = texture.path;
+            else if (texture.type == 2) material.detailTexture = texture.path;
+            else if (texture.type == 4) material.emissiveTexture = texture.path;
+        }
+        meshMaterials.push_back(material);
+    }
+    outMesh->setMaterials(std::move(meshMaterials));
+
+    const std::string materialPath = materialLibraryOf(filename);
+    if (FileSystem::getSingleton().exists(materialPath))
+    {
+        std::map<std::string, Material*> bindings;
+        if (!MaterialSerializer::loadLibrary(materialPath, bindings))
+        {
+            Log::error("MeshManager: failed to load material library '%s'", materialPath.c_str());
+            return false;
+        }
+        for (const auto& binding : bindings)
+            outMesh->setMaterial(binding.first, binding.second);
+    }
+    return true;
 }
 
 bool MeshManager::loadOgreMesh(const std::string& filename, Mesh* outMesh)

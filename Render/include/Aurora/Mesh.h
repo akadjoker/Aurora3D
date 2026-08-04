@@ -10,9 +10,27 @@
 #include <vector>
 #include <map>
 #include <memory>
+#include <utility>
 
 namespace Aurora
 {
+
+class Material;
+
+// Import/cache material description owned by a Mesh asset. Runtime Material
+// techniques remain managed by MaterialManager, but this table preserves the
+// source data needed to build or serialize them after OBJ or MCF loading.
+struct MeshMaterialInfo
+{
+    std::string name;
+    Vec3 baseColor = Vec3(1.0f, 1.0f, 1.0f);
+    float metallic = 0.0f;
+    float roughness = 0.7f;
+    std::string diffuseTexture;
+    std::string normalTexture;
+    std::string detailTexture;
+    std::string emissiveTexture;
+};
 
 class SubMesh
 {
@@ -85,6 +103,16 @@ public:
     SubMesh* createSubMesh();
     const std::string& getName() const { return mName; }
     const std::vector<SubMesh*>& getSubMeshes() const { return mSubMeshes; }
+    const std::vector<MeshMaterialInfo>& getMaterials() const { return mMaterials; }
+    void setMaterials(const std::vector<MeshMaterialInfo>& materials) { mMaterials = materials; }
+    void setMaterials(std::vector<MeshMaterialInfo>&& materials) { mMaterials = std::move(materials); }
+    void setMaterial(const std::string& slot, Material* material) { mMaterialBindings[slot] = material; }
+    Material* getMaterial(const std::string& slot) const
+    {
+        auto it = mMaterialBindings.find(slot);
+        return it == mMaterialBindings.end() ? nullptr : it->second;
+    }
+    const std::map<std::string, Material*>& getMaterialBindings() const { return mMaterialBindings; }
 
     // Merges all submeshes' bounding boxes (object space).
     BoundingBox getBoundingBox() const;
@@ -92,6 +120,8 @@ public:
 private:
     std::string mName;
     std::vector<SubMesh*> mSubMeshes;
+    std::vector<MeshMaterialInfo> mMaterials;
+    std::map<std::string, Material*> mMaterialBindings; // non-owning; MaterialManager owns them
 };
 
 } // namespace Aurora

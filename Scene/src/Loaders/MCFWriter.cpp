@@ -58,13 +58,13 @@ void readFloats(const VertexData* vd, const VertexElement* element,
     std::memcpy(output, src, sizeof(float) * (count < available ? count : available));
 }
 
-void writeMinimalMaterial(Writer& out, const std::string& name)
+void writeMaterialSlot(Writer& out, const std::string& name)
 {
     out.cstr(name);
     out.u8v(MCFK_PBR);
     out.f32v(1.0f); out.f32v(1.0f); out.f32v(1.0f);
     out.f32v(0.0f); out.f32v(0.7f); out.f32v(0.5f); out.f32v(16.0f);
-    out.u8v(0); // textures live in Aurora material JSON assets
+    out.u8v(0); // full material definitions live in the companion JSON
 }
 } // namespace
 
@@ -89,7 +89,7 @@ bool WriteMCFMesh(const Mesh* mesh, const std::string& path)
 
     Writer mats;
     mats.u32v(static_cast<uint32_t>(materialNames.size()));
-    for (const std::string& name : materialNames) writeMinimalMaterial(mats, name);
+    for (const std::string& name : materialNames) writeMaterialSlot(mats, name);
     file.chunk(CHUNK_MATS, mats);
 
     // Canonical cached layout. Source meshes may use any number of streams;

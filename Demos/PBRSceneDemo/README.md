@@ -6,11 +6,11 @@ On the first run it imports `assets/models/sponza/sponza.obj` and its MTL, gener
 missing tangents, then writes:
 
 - `assets/models/sponza/sponza.mcf` — Aurora's cached binary mesh.
-- `assets/materials/sponza/*.material.json` — one editable material per MTL material.
+- `assets/models/sponza/sponza.materials.json` — one editable library containing every material slot.
 
-Later runs load the MCF and JSON files directly. Delete `sponza.mcf` to force a fresh
-OBJ import. Material JSON can be edited independently; for cut-out or translucent
-parts, add the required `blend` state to both Forward and GBuffer passes.
+Later runs load the MCF and companion JSON directly. Delete both cache files to force
+a fresh OBJ/MTL import. The material library can be edited independently; for cut-out
+or translucent parts, add the required `blend` state to both Forward and GBuffer passes.
 
 Controls: `T` switches between Forward and Deferred. Camera controls are shared with
 the other Aurora demos.

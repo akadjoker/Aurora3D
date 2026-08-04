@@ -26,7 +26,6 @@
 #include <chrono>
 #include <cstdio>
 #include <map>
-#include <cctype>
 #include <string>
 #include <vector>
 
@@ -50,16 +49,6 @@ Texture* loadTexture(const std::string& relativeName)
         return nullptr;
     }
     return texture;
-}
-
-std::string materialFileName(const std::string& name)
-{
-    std::string safe;
-    safe.reserve(name.size());
-    for (unsigned char c : name)
-        safe.push_back(std::isalnum(c) || c == '-' || c == '_' ? static_cast<char>(c) : '_');
-    if (safe.empty()) safe = "unnamed";
-    return safe + ".material.json";
 }
 
 Material* buildMaterial(const ObjMaterialInfo& source, Pass* forwardTemplate,
@@ -96,10 +85,10 @@ Material* buildMaterial(const ObjMaterialInfo& source, Pass* forwardTemplate,
 
     GpuProgramParameters* fp = forward->getFragmentProgramParameters();
     GpuProgramParameters* gp = gbuffer->getFragmentProgramParameters();
-    fp->setNamedConstant("uAlbedo", 1.0f, 1.0f, 1.0f);
-    gp->setNamedConstant("uAlbedo", 1.0f, 1.0f, 1.0f);
-    fp->setNamedConstant("uMetallic", 0.0f); gp->setNamedConstant("uMetallic", 0.0f);
-    fp->setNamedConstant("uRoughness", 0.72f); gp->setNamedConstant("uRoughness", 0.72f);
+    fp->setNamedConstant("uAlbedo", source.baseColor.x, source.baseColor.y, source.baseColor.z);
+    gp->setNamedConstant("uAlbedo", source.baseColor.x, source.baseColor.y, source.baseColor.z);
+    fp->setNamedConstant("uMetallic", source.metallic); gp->setNamedConstant("uMetallic", source.metallic);
+    fp->setNamedConstant("uRoughness", source.roughness); gp->setNamedConstant("uRoughness", source.roughness);
     fp->setNamedConstant("uAO", 1.0f); gp->setNamedConstant("uAO", 1.0f);
     fp->setNamedConstant("uEmissive", 0.0f, 0.0f, 0.0f);
     gp->setNamedConstant("uEmissive", 0.0f, 0.0f, 0.0f);
@@ -119,24 +108,6 @@ Material* buildMaterial(const ObjMaterialInfo& source, Pass* forwardTemplate,
     return material;
 }
 
-Material* loadOrImportMaterial(const ObjMaterialInfo& source, Pass* forwardTemplate,
-                               Pass* gbufferTemplate)
-{
-    const std::string relativePath = "materials/sponza/" + materialFileName(source.name);
-    if (FileSystem::getSingleton().exists(relativePath))
-    {
-        Material* loaded = MaterialSerializer::load(relativePath);
-        if (loaded) return loaded;
-        Log::warning("PBRSceneDemo: '%s' is invalid; rebuilding it from MTL",
-                     relativePath.c_str());
-    }
-
-    Material* imported = buildMaterial(source, forwardTemplate, gbufferTemplate);
-    const std::string outputPath = std::string(AURORA_PBR_SCENE_ASSET_DIR) + "/" + relativePath;
-    if (!MaterialSerializer::save(*imported, outputPath))
-        Log::warning("PBRSceneDemo: could not cache material '%s'", outputPath.c_str());
-    return imported;
-}
 } // namespace
 
 int main(int, char**)
@@ -173,39 +144,51 @@ int main(int, char**)
     gbufferTemplate->setVertexProgram("scene_gbuffer_vs");
     gbufferTemplate->setFragmentProgram("scene_gbuffer_fs");
 
-    std::vector<ObjMaterialInfo> sourceMaterials;
     MeshManager& meshManager = MeshManager::getSingleton();
     const std::string cachedMeshPath = "models/sponza/sponza.mcf";
     const bool haveCachedMesh = FileSystem::getSingleton().exists(cachedMeshPath);
     Mesh* sponza = haveCachedMesh ?
         meshManager.load("pbr_sponza", cachedMeshPath) :
-        meshManager.load("pbr_sponza", "models/sponza/sponza.obj", &sourceMaterials, true);
+        meshManager.load("pbr_sponza", "models/sponza/sponza.obj", nullptr, true);
     if (!sponza)
     {
         Log::error("PBRSceneDemo: failed to load Sponza");
         return 1;
     }
 
-    std::map<std::string, Material*> materials;
-    if (haveCachedMesh)
+    const std::vector<MeshMaterialInfo>& sourceMaterials = sponza->getMaterials();
+    if (sourceMaterials.empty())
     {
-        for (SubMesh* subMesh : sponza->getSubMeshes())
-        {
-            if (materials.find(subMesh->materialName) != materials.end()) continue;
-            const std::string path = "materials/sponza/" + materialFileName(subMesh->materialName);
-            Material* material = MaterialSerializer::load(path);
-            if (material) materials[subMesh->materialName] = material;
-        }
+        Log::error("PBRSceneDemo: mesh contains no material table");
+        return 1;
     }
-    else
+
+    std::map<std::string, Material*> materials = sponza->getMaterialBindings();
+    if (materials.empty() && haveCachedMesh)
+    {
+        Log::error("PBRSceneDemo: cached MCF has no sponza.materials.json; delete the old MCF and reimport once");
+        return 1;
+    }
+    if (materials.empty())
     {
         for (const ObjMaterialInfo& info : sourceMaterials)
-            materials[info.name] = loadOrImportMaterial(info, forwardTemplate, gbufferTemplate);
+        {
+            Material* material = buildMaterial(info, forwardTemplate, gbufferTemplate);
+            if (!material) continue;
+            materials[info.name] = material;
+            sponza->setMaterial(info.name, material);
+        }
+    }
 
+    Log::info("PBRSceneDemo: %zu material slots, %zu attached materials",
+              sourceMaterials.size(), materials.size());
+
+    if (!haveCachedMesh)
+    {
         const std::string outputMesh = std::string(AURORA_PBR_SCENE_ASSET_DIR) +
                                        "/" + cachedMeshPath;
         if (!meshManager.save(sponza, outputMesh))
-            Log::warning("PBRSceneDemo: could not cache mesh '%s'", outputMesh.c_str());
+            Log::warning("PBRSceneDemo: could not cache mesh and material library '%s'", outputMesh.c_str());
     }
     ObjMaterialInfo fallbackInfo;
     fallbackInfo.name = "fallback";

@@ -2,6 +2,7 @@
 #define __Aurora_Scene_MaterialSerializer_H__
 
 #include <string>
+#include <map>
 
 namespace Aurora
 {
@@ -39,6 +40,12 @@ public:
 
     // Writes 'material' out as a JSON file at 'path'.
     static bool save(const Material &material, const std::string &path);
+
+    // One editable file for every material slot used by a mesh.
+    static bool loadLibrary(const std::string &path,
+                            std::map<std::string, Material*> &outMaterials);
+    static bool saveLibrary(const std::map<std::string, Material*> &materials,
+                            const std::string &path);
 };
 
 } // namespace Scene
