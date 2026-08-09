@@ -2,6 +2,7 @@
   WindowRenderTarget implementation.
 **************************************************************************** */
 #include "Aurora/Platform/WindowRenderTarget.h"
+#include "Aurora/Platform/Device.h"
 #include "Aurora/OpenGL.h"
 #include "Aurora/GLStateCacheManager.h"
 
@@ -10,19 +11,19 @@ namespace Aurora
 namespace Platform
 {
 
-WindowRenderTarget::WindowRenderTarget(PlatformWindow* window)
-    : RenderTarget("Window", window ? window->getWidth() : 0, window ? window->getHeight() : 0),
-      mWindow(window)
+WindowRenderTarget::WindowRenderTarget(Device* devices)
+    : RenderTarget("Window", devices ? devices->getWidth() : 0, devices ? devices->getHeight() : 0),
+      mDevice(devices)
 {
     setActive(true);
 }
 
 void WindowRenderTarget::update()
 {
-    if (mWindow && mWindow->consumeResized())
+    if (mDevice && mDevice->consumeResized())
     {
-        mWidth = mWindow->getWidth();
-        mHeight = mWindow->getHeight();
+        mWidth = mDevice->getWidth();
+        mHeight = mDevice->getHeight();
     }
 }
 

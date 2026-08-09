@@ -42,6 +42,12 @@ namespace
 
 void ForwardPipeline::render(RenderSystem& rs, RenderQueue& queue)
 {
+    renderOpaque(rs, queue);
+    renderTransparent(rs, queue);
+}
+
+void ForwardPipeline::renderOpaque(RenderSystem& rs, RenderQueue& queue)
+{
     for (const RenderQueueItem& item : queue.getOpaque())
     {
         ApplyItemLights(rs, item);
@@ -49,6 +55,10 @@ void ForwardPipeline::render(RenderSystem& rs, RenderQueue& queue)
         rs.setModel(item.worldMatrix);
         rs.renderSubMesh(item.subMesh, item.material, Technique::SCHEME_FORWARD, false);
     }
+}
+
+void ForwardPipeline::renderTransparent(RenderSystem& rs, RenderQueue& queue)
+{
     for (const RenderQueueItem& item : queue.getTransparent())
     {
         ApplyItemLights(rs, item);

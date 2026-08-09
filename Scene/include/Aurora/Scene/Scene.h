@@ -11,6 +11,8 @@
 #include "Aurora/Scene/SceneOctree.h"
 #include "Aurora/RenderQueue.h"
 #include "Aurora/Light.h"
+#include "Aurora/Sky.h"
+#include "Aurora/Scene/SceneShadows.h"
 #include <vector>
 
 namespace Aurora
@@ -61,6 +63,34 @@ namespace Aurora
             float getSunHour() const { return mSunHour; }
             static Vec3 sunDirectionFromHour(float hours);
 
+            // The scene's background (skybox/dome/procedural). render()
+            // draws it automatically when enabled, feeding it this scene's own
+            // sun direction and ambient colour - so setSunHour() moves the sun
+            // in the sky and in the lighting together, with nothing to keep in
+            // sync by hand. Not a GameObject; see Sky.h.
+            Sky &getSky() { return mSky; }
+            const Sky &getSky() const { return mSky; }
+
+            // Cascaded shadow maps. `scene.getShadows().enable()` is the whole
+            // setup - render() runs the cascade pass and binds the map around
+            // the main pass itself. Materials are unaware: a lit shader always
+            // includes shadow_csm.glsl, which returns "fully lit" when no map
+            // is bound.
+            SceneShadows &getShadows() { return mShadows; }
+            const SceneShadows &getShadows() const { return mShadows; }
+
+            // How the scene is shaded. RM_UNLIT drops lighting and shadows to
+            // show flat surface colour - for inspecting an animation or a
+            // model without anything else in the way. It is a CONTEXT switch,
+            // not an asset change: same mesh, same material, same shader.
+            enum RenderMode
+            {
+                RM_LIT = 0,
+                RM_UNLIT
+            };
+            void setRenderMode(RenderMode mode) { mRenderMode = mode; }
+            RenderMode getRenderMode() const { return mRenderMode; }
+
             void setAmbientColour(const Vec3 &c) { mAmbientColour = c; }
             const Vec3 &getAmbientColour() const { return mAmbientColour; }
 
@@ -87,7 +117,10 @@ namespace Aurora
             // it to rs.renderQueue() - whichever RenderPipeline the demo set
             // via rs.setRenderPipeline() (forward/deferred/...) does the
             // actual drawing. The Scene never picks a pipeline itself; that
-            // choice belongs to the demo.
+            // choice belongs to the demo. A camera in reflection mode (see
+            // CameraComponent::enableReflection()) is rendered mirrored
+            // automatically - render() always just reads the active camera's
+            // own getViewMatrix()/getFrustum().
             int render(RenderSystem &rs, float aspect, int *outTotal = nullptr);
 
  
@@ -294,6 +327,9 @@ namespace Aurora
             Light mSunLight{LT_DIRECTIONAL};
             float mSunHour = 12.0f;
             Vec3 mAmbientColour{0.16f, 0.17f, 0.2f};
+            Sky mSky;
+            SceneShadows mShadows;
+            RenderMode mRenderMode = RM_LIT;
         };
 
     } // namespace Scene

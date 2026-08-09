@@ -80,11 +80,19 @@ public:
     void setVisible(bool visible) { setFlag(LF_VISIBLE, visible); }
     bool isVisible() const { return getFlag(LF_VISIBLE); }
 
-    // Whether this light should render into shadow maps.  The forward/
-    // deferred pipelines don't consume it yet, but setting it now lets
-    // scenes tag lights correctly ahead of the shadow pass implementation.
+    // Whether this light renders into a shadow map. Honoured for point and
+    // spot lights by SceneShadows, which hands out a limited number of slots
+    // per frame (see getShadowSlot); the sun has its own cascade map.
     void setCastShadows(bool cast) { setFlag(LF_CAST_SHADOWS, cast); }
     bool getCastShadows() const { return getFlag(LF_CAST_SHADOWS); }
+
+    // Which shadow slot this light was given THIS FRAME, or -1 for none.
+    // Assigned by SceneShadows during the shadow pass and read by the
+    // lighting shaders to pick a sampler - transient state, not authored.
+    // A light with castShadows set can still end up at -1 simply because the
+    // slots were taken; it then lights normally without casting.
+    void setShadowSlot(int slot) { mShadowSlot = slot; }
+    int getShadowSlot() const { return mShadowSlot; }
 
     bool getFlag(LightFlags f) const { return (mFlags & f) != 0; }
     void setFlag(LightFlags f, bool value)
@@ -102,6 +110,7 @@ private:
     float mRange;
     float mAttenConstant, mAttenLinear, mAttenQuadratic;
     float mSpotInnerDeg, mSpotOuterDeg;
+    int mShadowSlot = -1;
     uint32_t mFlags;
 };
 

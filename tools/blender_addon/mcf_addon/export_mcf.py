@@ -242,19 +242,22 @@ def write_mcf(filepath, mesh_obj, arm_obj, bone_idx, skli_name):
     w = mcf.Writer()
     w.header(mcf.MCF_MESH_MAGIC)
 
-    # MATS
+    # MATS - name-only (v2.00): real color/texture data belongs in the
+    # sibling "<mesh>.materials.json" (Aurora::Scene::MaterialSerializer),
+    # not in the mesh file. _material_props/_material_textures below are
+    # kept only to print a hint for hand-authoring that file.
     mat = mesh_obj.data.materials[0] if mesh_obj.data.materials else None
+    mat_name = mat.name if mat else (mesh_obj.name or "Material")
     base, met, rough = _material_props(mat)
     texs = _material_textures(mat)
+    if mat is not None:
+        tex_hint = ", ".join("type=%d:%s" % (t, path) for (t, _, _, path) in texs) or "no textures"
+        print("  material '%s': base=%.2f,%.2f,%.2f metallic=%.2f roughness=%.2f (%s) "
+              "- add this to %s.materials.json yourself, MCF no longer carries it"
+              % (mat_name, base[0], base[1], base[2], met, rough, tex_hint, "<out>"))
     mw = mcf.Writer()
     mw.u32(1)
-    mw.cstr(mat.name if mat else (mesh_obj.name or "Material"))
-    mw.u8(mcf.MCFK_PBR)
-    mw.f32s(base)
-    mw.f32(met); mw.f32(rough); mw.f32(0.5); mw.f32(32.0)
-    mw.u8(len(texs))  # textureCount — only existing textures are written
-    for (t, uv, s, path) in texs:
-        mw.u8(t); mw.u8(uv); mw.f32(s); mw.cstr(path)
+    mw.cstr(mat_name)
     w.chunk(mcf.CHUNK_MATS, mw.bytes())
 
     # VDCL

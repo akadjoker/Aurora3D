@@ -13,7 +13,6 @@
 // reference pattern) - this is what's compared against uCsmSplitDepths to
 // pick a cascade, matching PSSMSplitCalculator's own units.
 
-#define AURORA_MAX_CASCADES 4
 
 uniform sampler2DArray uCsmShadowMap;
 uniform mat4 uCsmViewProj[AURORA_MAX_CASCADES];

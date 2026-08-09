@@ -27,22 +27,56 @@ constexpr u16 M_GEOMETRY_VERTEX_ELEMENT = 0x5110;
 constexpr u16 M_GEOMETRY_VERTEX_BUFFER = 0x5200;
 constexpr u16 M_GEOMETRY_VERTEX_BUFFER_DATA = 0x5210;
 
-// vertex element semantics we care about (Ogre's VertexElementSemantic)
+// vertex element semantics (Ogre's VertexElementSemantic)
 constexpr u16 OGRE_VES_POSITION = 1;
 constexpr u16 OGRE_VES_NORMAL = 4;
+constexpr u16 OGRE_VES_DIFFUSE = 5;
 constexpr u16 OGRE_VES_TEXTURE_COORDINATES = 7;
+constexpr u16 OGRE_VES_TANGENT = 9;
 
-// vertex element types we accept (Ogre's VertexElementType) - anything else
-// is a format assumption we don't support, so reading fails loudly instead
-// of misreading bytes
+// vertex element types (Ogre's VertexElementType)
+constexpr u16 OGRE_VET_FLOAT1 = 0;
 constexpr u16 OGRE_VET_FLOAT2 = 1;
 constexpr u16 OGRE_VET_FLOAT3 = 2;
+constexpr u16 OGRE_VET_FLOAT4 = 3;
+constexpr u16 OGRE_VET_COLOUR = 4;
+constexpr u16 OGRE_VET_COLOUR_ARGB = 10;
+constexpr u16 OGRE_VET_COLOUR_ABGR = 11;
+
+// Matches VertexDeclaration::getAttribLocation's TEXCOORD range (3..7).
+constexpr int MAX_UV_SETS = 5;
 
 struct OgreVertex
 {
     float x = 0, y = 0, z = 0;
     float nx = 0, ny = 0, nz = 0;
-    float u = 0, v = 0;
+    // Every UV set the mesh declares, not just the first. Ogre's
+    // "tex_coord_set 1" (a lightmap's own unwrap, independent of the tiling
+    // UV0 the base texture uses) is what RomanBath's materials rely on - see
+    // assets/models/fresnel/RomanBath.material.
+    float uv[MAX_UV_SETS][2] = {};
+    float tx = 0, ty = 0, tz = 0, tw = 1.0f;
+    u8 color[4] = {255, 255, 255, 255};
+};
+
+// What a given geometry chunk actually carries. Everything the mesh declares
+// and our VertexDeclaration can express is kept - dropping attributes that
+// exist in the asset just to keep the loader small costs data we can't get
+// back later.
+struct GeometryLayout
+{
+    bool hasNormal = false;
+    bool hasTangent = false;
+    bool hasColor = false;
+    bool uvPresent[MAX_UV_SETS] = {};
+
+    int uvSetCount() const
+    {
+        int n = 0;
+        for (int i = 0; i < MAX_UV_SETS; ++i)
+            if (uvPresent[i]) n = i + 1;
+        return n;
+    }
 };
 
 struct ChunkHeader { u16 id; u32 length; }; // length includes this 6-byte header
@@ -60,9 +94,11 @@ struct VertexBufferBind { u16 vertexSize; std::vector<u8> data; };
 
 // M_GEOMETRY: vertex count, a declaration (one element per attribute) and
 // one or more raw interleaved vertex buffers, one per declared "source"
-// (bind index). Extracts POSITION/NORMAL/TEXCOORD0 into `outVerts`.
+// (bind index). Extracts every attribute the declaration carries that our
+// VertexDeclaration can express: POSITION/NORMAL/TANGENT/DIFFUSE and all
+// TEXCOORD sets, reporting what was found in `outLayout`.
 bool ReadGeometry(ByteArray& r, size_t endPos, std::vector<OgreVertex>& outVerts,
-                   bool& hasNormal, bool& hasUV)
+                   GeometryLayout& outLayout)
 {
     u32 vertexCount = r.readU32();
 
@@ -106,20 +142,44 @@ bool ReadGeometry(ByteArray& r, size_t endPos, std::vector<OgreVertex>& outVerts
         }
     }
 
-    const VertexElementDecl *posEl = nullptr, *normEl = nullptr, *uvEl = nullptr;
+    const VertexElementDecl *posEl = nullptr, *normEl = nullptr, *tanEl = nullptr, *colEl = nullptr;
+    const VertexElementDecl *uvEl[MAX_UV_SETS] = {};
     for (const VertexElementDecl& e : decl)
     {
         if (e.semantic == OGRE_VES_POSITION) posEl = &e;
         else if (e.semantic == OGRE_VES_NORMAL) normEl = &e;
-        else if (e.semantic == OGRE_VES_TEXTURE_COORDINATES && e.index == 0) uvEl = &e;
+        else if (e.semantic == OGRE_VES_TANGENT) tanEl = &e;
+        else if (e.semantic == OGRE_VES_DIFFUSE) colEl = &e;
+        else if (e.semantic == OGRE_VES_TEXTURE_COORDINATES && e.index < MAX_UV_SETS) uvEl[e.index] = &e;
     }
     if (!posEl) { Log::error("OgreMeshReader: geometry has no POSITION element"); return false; }
     if (posEl->type != OGRE_VET_FLOAT3)
     { Log::error("OgreMeshReader: POSITION element is not FLOAT3 (type=%d) - unsupported", posEl->type); return false; }
     if (normEl && normEl->type != OGRE_VET_FLOAT3)
     { Log::error("OgreMeshReader: NORMAL element is not FLOAT3 (type=%d) - unsupported", normEl->type); return false; }
-    if (uvEl && uvEl->type != OGRE_VET_FLOAT2)
-    { Log::error("OgreMeshReader: TEXCOORD0 element is not FLOAT2 (type=%d) - unsupported", uvEl->type); return false; }
+
+    // Optional attributes in an unexpected type are dropped, not fatal: the
+    // mesh still renders without a tangent/colour/extra UV set, and refusing
+    // the whole asset over one attribute would be worse.
+    if (tanEl && tanEl->type != OGRE_VET_FLOAT3 && tanEl->type != OGRE_VET_FLOAT4)
+    {
+        Log::info("OgreMeshReader: TANGENT is type=%d (not FLOAT3/FLOAT4) - ignoring it", tanEl->type);
+        tanEl = nullptr;
+    }
+    if (colEl && colEl->type != OGRE_VET_COLOUR && colEl->type != OGRE_VET_COLOUR_ARGB &&
+        colEl->type != OGRE_VET_COLOUR_ABGR)
+    {
+        Log::info("OgreMeshReader: DIFFUSE is type=%d (not a packed colour) - ignoring it", colEl->type);
+        colEl = nullptr;
+    }
+    for (int s = 0; s < MAX_UV_SETS; ++s)
+    {
+        if (uvEl[s] && uvEl[s]->type != OGRE_VET_FLOAT2)
+        {
+            Log::info("OgreMeshReader: TEXCOORD%d is type=%d (not FLOAT2) - ignoring that UV set", s, uvEl[s]->type);
+            uvEl[s] = nullptr;
+        }
+    }
 
     auto findBuffer = [&](const VertexElementDecl* e) -> const VertexBufferBind* {
         if (!e) return nullptr;
@@ -129,9 +189,18 @@ bool ReadGeometry(ByteArray& r, size_t endPos, std::vector<OgreVertex>& outVerts
     const VertexBufferBind* posBuf = findBuffer(posEl);
     if (!posBuf) { Log::error("OgreMeshReader: no vertex buffer bound for POSITION's source"); return false; }
     const VertexBufferBind* normBuf = findBuffer(normEl);
-    const VertexBufferBind* uvBuf = findBuffer(uvEl);
-    hasNormal = normBuf != nullptr;
-    hasUV = uvBuf != nullptr;
+    const VertexBufferBind* tanBuf = findBuffer(tanEl);
+    const VertexBufferBind* colBuf = findBuffer(colEl);
+    const VertexBufferBind* uvBuf[MAX_UV_SETS] = {};
+    for (int s = 0; s < MAX_UV_SETS; ++s)
+        uvBuf[s] = findBuffer(uvEl[s]);
+
+    outLayout = GeometryLayout();
+    outLayout.hasNormal = normBuf != nullptr;
+    outLayout.hasTangent = tanBuf != nullptr;
+    outLayout.hasColor = colBuf != nullptr;
+    for (int s = 0; s < MAX_UV_SETS; ++s)
+        outLayout.uvPresent[s] = uvBuf[s] != nullptr;
 
     outVerts.resize(vertexCount);
     for (u32 i = 0; i < vertexCount; ++i)
@@ -140,15 +209,44 @@ bool ReadGeometry(ByteArray& r, size_t endPos, std::vector<OgreVertex>& outVerts
         memcpy(&v.x, posBuf->data.data() + (size_t)i * posBuf->vertexSize + posEl->offset, sizeof(float) * 3);
         if (normBuf)
             memcpy(&v.nx, normBuf->data.data() + (size_t)i * normBuf->vertexSize + normEl->offset, sizeof(float) * 3);
-        if (uvBuf)
-            memcpy(&v.u, uvBuf->data.data() + (size_t)i * uvBuf->vertexSize + uvEl->offset, sizeof(float) * 2);
+        if (tanBuf)
+        {
+            const size_t n = (tanEl->type == OGRE_VET_FLOAT4) ? 4 : 3;
+            memcpy(&v.tx, tanBuf->data.data() + (size_t)i * tanBuf->vertexSize + tanEl->offset, sizeof(float) * n);
+        }
+        if (colBuf)
+        {
+            u32 packed = 0;
+            memcpy(&packed, colBuf->data.data() + (size_t)i * colBuf->vertexSize + colEl->offset, sizeof(u32));
+            // ARGB/ABGR differ only in whether R or B sits in the low byte;
+            // VET_COLOUR is whatever the exporting renderer used, and ABGR
+            // (RGBA in memory order on little-endian) is the GL convention.
+            if (colEl->type == OGRE_VET_COLOUR_ARGB)
+            {
+                v.color[0] = (u8)((packed >> 16) & 0xFF);
+                v.color[1] = (u8)((packed >> 8) & 0xFF);
+                v.color[2] = (u8)(packed & 0xFF);
+                v.color[3] = (u8)((packed >> 24) & 0xFF);
+            }
+            else
+            {
+                v.color[0] = (u8)(packed & 0xFF);
+                v.color[1] = (u8)((packed >> 8) & 0xFF);
+                v.color[2] = (u8)((packed >> 16) & 0xFF);
+                v.color[3] = (u8)((packed >> 24) & 0xFF);
+            }
+        }
+        for (int s = 0; s < MAX_UV_SETS; ++s)
+            if (uvBuf[s])
+                memcpy(v.uv[s], uvBuf[s]->data.data() + (size_t)i * uvBuf[s]->vertexSize + uvEl[s]->offset,
+                       sizeof(float) * 2);
         outVerts[i] = v;
     }
     return true;
 }
 
 // Builds a real Aurora SubMesh from parsed vertices/indices/material name.
-void FillSubMesh(SubMesh* sm, const std::vector<OgreVertex>& verts, bool hasNormal, bool hasUV,
+void FillSubMesh(SubMesh* sm, const std::vector<OgreVertex>& verts, const GeometryLayout& layout,
                   const std::vector<u32>& indices, const std::string& materialName)
 {
     sm->materialName = materialName;
@@ -157,9 +255,21 @@ void FillSubMesh(SubMesh* sm, const std::vector<OgreVertex>& verts, bool hasNorm
     size_t offset = 0;
     decl->addElement(0, offset, VET_FLOAT3, VES_POSITION); offset += sizeof(float) * 3;
     size_t normalOffset = offset;
-    if (hasNormal) { decl->addElement(0, offset, VET_FLOAT3, VES_NORMAL); offset += sizeof(float) * 3; }
-    size_t uvOffset = offset;
-    if (hasUV) { decl->addElement(0, offset, VET_FLOAT2, VES_TEXTURE_COORDINATES, 0); offset += sizeof(float) * 2; }
+    if (layout.hasNormal) { decl->addElement(0, offset, VET_FLOAT3, VES_NORMAL); offset += sizeof(float) * 3; }
+    size_t tangentOffset = offset;
+    if (layout.hasTangent) { decl->addElement(0, offset, VET_FLOAT4, VES_TANGENT); offset += sizeof(float) * 4; }
+    size_t colorOffset = offset;
+    if (layout.hasColor) { decl->addElement(0, offset, VET_UBYTE4, VES_COLOR); offset += 4; }
+    size_t uvOffset[MAX_UV_SETS] = {};
+    for (int s = 0; s < MAX_UV_SETS; ++s)
+    {
+        uvOffset[s] = offset;
+        if (layout.uvPresent[s])
+        {
+            decl->addElement(0, offset, VET_FLOAT2, VES_TEXTURE_COORDINATES, (unsigned short)s);
+            offset += sizeof(float) * 2;
+        }
+    }
     size_t vertexSize = offset;
 
     sm->vertexData->vertexCount = verts.size();
@@ -170,8 +280,12 @@ void FillSubMesh(SubMesh* sm, const std::vector<OgreVertex>& verts, bool hasNorm
     {
         u8* row = dst + i * vertexSize;
         memcpy(row, &verts[i].x, sizeof(float) * 3);
-        if (hasNormal) memcpy(row + normalOffset, &verts[i].nx, sizeof(float) * 3);
-        if (hasUV) memcpy(row + uvOffset, &verts[i].u, sizeof(float) * 2);
+        if (layout.hasNormal) memcpy(row + normalOffset, &verts[i].nx, sizeof(float) * 3);
+        if (layout.hasTangent) memcpy(row + tangentOffset, &verts[i].tx, sizeof(float) * 4);
+        if (layout.hasColor) memcpy(row + colorOffset, verts[i].color, 4);
+        for (int s = 0; s < MAX_UV_SETS; ++s)
+            if (layout.uvPresent[s])
+                memcpy(row + uvOffset[s], verts[i].uv[s], sizeof(float) * 2);
     }
     vb->unlock();
     sm->vertexData->vertexBufferBinding->setBinding(0, vb);
@@ -199,7 +313,7 @@ void FillSubMesh(SubMesh* sm, const std::vector<OgreVertex>& verts, bool hasNorm
 // chunks (operation type, bone assignments, texture aliases) are skipped in
 // bulk via the chunk's own declared end.
 bool ReadSubMesh(ByteArray& r, size_t endPos, Mesh* mesh,
-                  const std::vector<OgreVertex>* sharedVerts, bool sharedHasNormal, bool sharedHasUV)
+                  const std::vector<OgreVertex>* sharedVerts, const GeometryLayout& sharedLayout)
 {
     std::string materialName = r.readString();
     bool useSharedVertices = r.readBool();
@@ -212,7 +326,7 @@ bool ReadSubMesh(ByteArray& r, size_t endPos, Mesh* mesh,
 
     std::vector<OgreVertex> ownVerts;
     const std::vector<OgreVertex>* verts = nullptr;
-    bool hasNormal = false, hasUV = false;
+    GeometryLayout layout;
 
     if (useSharedVertices)
     {
@@ -222,8 +336,7 @@ bool ReadSubMesh(ByteArray& r, size_t endPos, Mesh* mesh,
             return false;
         }
         verts = sharedVerts;
-        hasNormal = sharedHasNormal;
-        hasUV = sharedHasUV;
+        layout = sharedLayout;
     }
     else
     {
@@ -239,14 +352,14 @@ bool ReadSubMesh(ByteArray& r, size_t endPos, Mesh* mesh,
             return false;
         }
         size_t geomEnd = r.tell() + geomHeader.length - 6;
-        if (!ReadGeometry(r, geomEnd, ownVerts, hasNormal, hasUV)) return false;
+        if (!ReadGeometry(r, geomEnd, ownVerts, layout)) return false;
         verts = &ownVerts;
     }
 
     r.seek(endPos); // skip whatever optional trailing chunks remain
 
     SubMesh* sm = mesh->createSubMesh();
-    FillSubMesh(sm, *verts, hasNormal, hasUV, indices, materialName);
+    FillSubMesh(sm, *verts, layout, indices, materialName);
 
     Log::info("OgreMeshReader: submesh '%s': %zu verts, %zu tris", materialName.c_str(), verts->size(), indices.size() / 3);
     return true;
@@ -275,7 +388,8 @@ bool ReadOgreMesh(const std::string& filename, ByteArray& r, Mesh* outMesh)
         Log::info("OgreMeshReader: '%s' is marked skeletally animated - skeleton/bone data will be ignored (static-only loader)", filename.c_str());
 
     std::vector<OgreVertex> sharedVertices;
-    bool hasShared = false, sharedHasNormal = false, sharedHasUV = false;
+    bool hasShared = false;
+    GeometryLayout sharedLayout;
 
     while (r.tell() < meshEnd)
     {
@@ -284,12 +398,12 @@ bool ReadOgreMesh(const std::string& filename, ByteArray& r, Mesh* outMesh)
 
         if (ch.id == M_GEOMETRY)
         {
-            if (!ReadGeometry(r, childEnd, sharedVertices, sharedHasNormal, sharedHasUV)) return false;
+            if (!ReadGeometry(r, childEnd, sharedVertices, sharedLayout)) return false;
             hasShared = true;
         }
         else if (ch.id == M_SUBMESH)
         {
-            if (!ReadSubMesh(r, childEnd, outMesh, hasShared ? &sharedVertices : nullptr, sharedHasNormal, sharedHasUV))
+            if (!ReadSubMesh(r, childEnd, outMesh, hasShared ? &sharedVertices : nullptr, sharedLayout))
                 return false;
         }
         else

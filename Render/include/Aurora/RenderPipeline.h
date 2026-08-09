@@ -26,6 +26,16 @@ public:
 
     // Consumes a filled RenderQueue and issues the actual draw calls via rs.
     virtual void render(RenderSystem& rs, RenderQueue& queue) = 0;
+
+    // Optional two-part form, for callers that must inject a pass between the
+    // opaque and transparent halves - a depth-tested sky is the reason this
+    // exists (it has to be occluded by opaque geometry, yet still be visible
+    // *behind* transparent surfaces like water). Pipelines that can't be
+    // split usefully (deferred, whose lighting resolve spans both) leave
+    // canSplit() false and callers fall back to plain render().
+    virtual bool canSplit() const { return false; }
+    virtual void renderOpaque(RenderSystem& rs, RenderQueue& queue) { render(rs, queue); }
+    virtual void renderTransparent(RenderSystem&, RenderQueue&) {}
 };
 
 // Classic single-pass-per-object-per-Pass forward renderer: draws opaques,
@@ -39,6 +49,10 @@ class ForwardPipeline : public RenderPipeline
 {
 public:
     void render(RenderSystem& rs, RenderQueue& queue) override;
+
+    bool canSplit() const override { return true; }
+    void renderOpaque(RenderSystem& rs, RenderQueue& queue) override;
+    void renderTransparent(RenderSystem& rs, RenderQueue& queue) override;
 };
 
 // Deferred renderer: one geometry pass writes every opaque object's albedo +

@@ -88,21 +88,12 @@ def set_bone_rest(eb, mat, length):
 # Parsers
 # ──────────────────────────────────────────────────────────────────────────
 def _read_mats(payload):
+    # v2.00: CHUNK_MATS is name-only - real color/texture data lives in the
+    # sibling "<mesh>.materials.json" (Aurora::Scene::MaterialSerializer),
+    # not in the mesh file, so there's nothing else to read here.
     p = mcf.Reader(payload)
     n = p.u32()
-    mats = []
-    for _ in range(n):
-        m = dict(name=p.cstr(), kind=p.u8(), baseColor=p.f32s(3),
-                 metallic=p.f32(), roughness=p.f32(), specular=p.f32(),
-                 shininess=p.f32(), textures=[], uvSets=[], uvScales=[])
-        tc = p.u8()
-        for _ in range(tc):
-            t = p.u8(); uv = p.u8(); sc = p.f32(); path = p.cstr()
-            m['textures'].append((t, path))
-            m['uvSets'].append(uv)
-            m['uvScales'].append(sc)
-        mats.append(m)
-    return mats
+    return [dict(name=p.cstr()) for _ in range(n)]
 
 
 def _read_vdcl(payload):
@@ -172,14 +163,11 @@ def _decode_vertices(vbuf, stride, vcount, vdcl):
 
 
 def build_material(mat):
+    # Name-only placeholder - real appearance (color/textures) lives in the
+    # sibling "<mesh>.materials.json", not in the .mcf, so there's nothing
+    # to preview here beyond the slot name.
     m = bpy.data.materials.new(mat['name'] or "Material")
     m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
-    if bsdf:
-        bc = mat['baseColor']
-        bsdf.inputs["Base Color"].default_value = (bc[0], bc[1], bc[2], 1.0)
-        bsdf.inputs["Metallic"].default_value = mat['metallic']
-        bsdf.inputs["Roughness"].default_value = mat['roughness']
     return m
 
 

@@ -2,7 +2,7 @@ uniform samplerCube uIrradianceMap;
 uniform samplerCube uPrefilteredMap;
 uniform samplerCube uEnvironmentMap;
 uniform sampler2D uBRDFLUT;
-uniform float uUseIBL;
+uniform bool uUseIBL;
 uniform float uMaxReflectionLod;
 uniform float uIBLIntensity;
 
@@ -15,7 +15,7 @@ vec3 Aurora_FresnelSchlickRoughness(float cosTheta, vec3 f0, float roughness)
 vec3 Aurora_EvaluateIBL(vec3 albedo, float metallic, float roughness, float ao,
                         vec3 normal, vec3 viewDir)
 {
-    if (uUseIBL < 0.5) return vec3(0.0);
+    if (!uUseIBL) return vec3(0.0);
     vec3 f0 = mix(vec3(0.04), albedo, metallic);
     float ndotv = max(dot(normal, viewDir), 0.0);
     vec3 f = Aurora_FresnelSchlickRoughness(ndotv, f0, roughness);

@@ -1,6 +1,6 @@
 /** ****************************************************************************
   OpenGL 3.3 render system. Knows nothing about windows or platform - a
-  current GL context must already exist (see Aurora::Platform::PlatformWindow).
+  current GL context must already exist (see Aurora::Platform::Device).
   Uses Aurora-style low-level objects: GpuProgram, Texture, Material, Pass,
   HardwareOcclusionQuery, DepthBuffer.
   No OpenGL types in this public API (see Material.h's CompareFunction /
@@ -69,8 +69,34 @@ public:
     void setTime(float t) { mTime = t; }
     void setTextureViewProj(const Mat4& m) { mTextureViewProj = m; }
 
-    // Render target support
+    // World-space clip plane (normal.xyz, d - plane equation normal.dot(p) +
+    // d >= 0 keeps a fragment, < 0 discards it), uploaded as the fixed-name
+    // uniform uClipPlane every draw (same no-material-declares-it pattern as
+    // uModel/uCameraPosition) - a shader that doesn't declare it just doesn't
+    // get it set. Used by planar water reflection/refraction passes to cut
+    // scene geometry precisely at the water line instead of only hiding whole
+    // GameObjects.
+    //
+    // A zero normal means "no clipping" - one uniform carries both the plane
+    // and the on/off state. The test is on the NORMAL, not d: d == 0 is a
+    // perfectly valid plane (one through the origin), so keying off it would
+    // silently disable clipping for water sitting at exactly that height.
+    // Flat, unshaded output - Scene::RM_UNLIT. Uploaded as uUnlit; a shader
+    // that doesn't declare it simply ignores it.
+    void setUnlit(bool unlit) { mUnlit = unlit; }
+    bool getUnlit() const { return mUnlit; }
+
+    void setClipPlane(const Vec4& plane) { mClipPlane = plane; }
+    void disableClipPlane() { mClipPlane = Vec4(0.0f, 0.0f, 0.0f, 0.0f); }
+
+    // Render target support. The current target and viewport are tracked so
+    // that a pass which redirects rendering (the CSM cascade loop, a water
+    // RTT) can put back exactly what the caller had, instead of every caller
+    // having to re-bind the screen afterwards.
     void setRenderTarget(RenderTarget* target);
+    RenderTarget* getRenderTarget() const { return mCurrentTarget; }
+    void getViewport(int& x, int& y, int& w, int& h) const
+    { x = mViewportX; y = mViewportY; w = mViewportW; h = mViewportH; }
 
     // Render a SubMesh with a given material - iterates every Pass of the
     // material's Technique (multi-pass materials, e.g. stencil shadow or
@@ -106,7 +132,11 @@ public:
     // run a screen-space shader (tonemap, blur, SSAO, FXAA, ...). Depth test/
     // write are forced off regardless of the Pass's own settings, since
     // full-screen passes never want to touch the depth buffer.
-    void renderFullscreenPass(Pass* pass);
+    // respectPassDepthState: by default depth test/write are forced off (a
+    // fullscreen effect covers everything). A sky drawn AFTER opaque geometry
+    // needs the opposite - its own LEQUAL test, so occluded sky pixels are
+    // rejected instead of overwriting the scene.
+    void renderFullscreenPass(Pass* pass, bool respectPassDepthState = false);
 
     // Lights feeding ACT_LIGHT_* auto-constants. Non-owning: caller (today a
     // demo, later a SceneManager) keeps creating/destroying the Light.
@@ -160,7 +190,26 @@ public:
     // bound program declares them. palette=nullptr/count=0 (every non-
     // skinned item) is a cheap no-op, same "skip if the shader doesn't
     // declare it" pattern as the light array/sun/ambient uniforms.
-    void setBonePalette(const Mat4* palette, int count) { mBonePalette = palette; mBoneCount = count; }
+    // Clamped to AURORA_MAX_BONES: the shader's uBoneMatrices[] is exactly
+    // that long, so uploading more would write past it, and a skeleton with
+    // more bones than the array is a content limit to report, not a crash.
+    void setBonePalette(const Mat4* palette, int count)
+    {
+        mBonePalette = palette;
+        mBoneCount = count > (int)AURORA_MAX_BONES ? (int)AURORA_MAX_BONES : count;
+    }
+
+    // Local (point/spot) light shadow maps, filled by SceneShadows and read
+    // through shaders/shadow_local.glsl by BOTH the forward and deferred
+    // paths. Non-owning, same convention as setShadowMap(). Two slots each -
+    // a light without a slot simply doesn't cast (Light::getShadowSlot()).
+    void setPointShadowMap(int slot, Texture* cube)
+    { if (slot >= 0 && slot < 2) mPointShadowMaps[slot] = cube; }
+    void setSpotShadowMap(int slot, Texture* map, const Mat4& viewProj)
+    { if (slot >= 0 && slot < 2) { mSpotShadowMaps[slot] = map; mSpotShadowMat[slot] = viewProj; } }
+    void clearLocalShadowMaps()
+    { for (int i = 0; i < 2; ++i) { mPointShadowMaps[i] = nullptr; mSpotShadowMaps[i] = nullptr; } }
+    void setLocalShadowBias(float bias) { mLocalShadowBias = bias; }
 
     // Cascaded shadow map read by any material's shader declaring the
     // uCsm* uniforms (see assets/shaders/shadow_csm.glsl) - both
@@ -179,6 +228,13 @@ public:
     void setRenderPipeline(RenderPipeline* pipeline);
     RenderPipeline* getRenderPipeline() const { return mPipeline; }
     void renderQueue(RenderQueue& queue);
+    // Two-part form (see RenderPipeline::canSplit) - lets a caller draw
+    // something between the opaque and transparent halves, which a
+    // depth-tested sky needs. Falls back to drawing everything in the opaque
+    // call when the active pipeline can't split.
+    bool canSplitQueue() const;
+    void renderQueueOpaque(RenderQueue& queue);
+    void renderQueueTransparent(RenderQueue& queue);
 
     // Depth buffer / FBO helpers
     DepthBuffer* createDepthBuffer(int width, int height, bool asTexture = false);
@@ -231,6 +287,14 @@ private:
     // want when draw call count is already a real bottleneck.
     Vec3 mCameraWorldPosition;
     float mTime = 0.0f;
+    Vec4 mClipPlane = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+    bool mUnlit = false;
+    Texture* mPointShadowMaps[2] = {nullptr, nullptr};
+    Texture* mSpotShadowMaps[2] = {nullptr, nullptr};
+    Mat4 mSpotShadowMat[2];
+    float mLocalShadowBias = 0.005f;
+    RenderTarget* mCurrentTarget = nullptr;
+    int mViewportX = 0, mViewportY = 0, mViewportW = 0, mViewportH = 0;
     LinkedProgram* mBoundProgram;
     float mClearDepth = 1.0f;
     int mClearStencil = 0;

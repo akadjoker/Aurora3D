@@ -16,8 +16,23 @@ void MeshRenderer::setMesh(Mesh* mesh)
     mMaterials.assign(count, nullptr);
     mLitMaterials.assign(count, nullptr);
     mShadowCasterMaterials.assign(count, nullptr);
-    if (mMesh && getOwner())
-        getOwner()->setLocalBounds(mMesh->getBoundingBox());
+    if (mMesh)
+    {
+        // Auto-bind each submesh's material from Mesh::getMaterial(slot) -
+        // the same table MeshManager fills from a mesh's companion
+        // "<file>.materials.json" (or whatever the caller bound by hand via
+        // Mesh::setMaterial()) - so a mesh with real slot bindings just
+        // works without the caller re-deriving submesh->material by hand.
+        // setMaterial(i, ...)/setMaterial(mat) below can still override.
+        const std::vector<SubMesh*>& subMeshes = mMesh->getSubMeshes();
+        for (size_t i = 0; i < subMeshes.size(); ++i)
+        {
+            if (Material* bound = mMesh->getMaterial(subMeshes[i]->materialName))
+                mMaterials[i] = bound;
+        }
+        if (getOwner())
+            getOwner()->setLocalBounds(mMesh->getBoundingBox());
+    }
 }
 
 void MeshRenderer::setMaterial(size_t subMeshIndex, Material* mat)

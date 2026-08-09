@@ -1,0 +1,120 @@
+{
+  "materials": [
+    {
+      "name": "RomanBath/Default_Grey",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "RomanBathLightingMap.png",
+          "tex_coord_set": 1
+        }
+      ]
+    },
+    {
+      "name": "RomanBath/PoolSidesHigh",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "marble1.jpg"
+        },
+        {
+          "texture": "RomanBathLightingMap.png",
+          "tex_coord_set": 1
+        }
+      ]
+    },
+    {
+      "name": "RomanBath/StoneBlock",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "stone1.jpg"
+        },
+        {
+          "texture": "RomanBathLightingMap.png",
+          "tex_coord_set": 1
+        }
+      ]
+    },
+    {
+      "name": "RomanBath/MainFloor",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "cfloor.png"
+        },
+        {
+          "texture": "RomanBathLightingMap.png",
+          "tex_coord_set": 1
+        }
+      ]
+    },
+    {
+      "name": "RomanBath/OuterWallLow",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "wall3.jpg"
+        },
+        {
+          "texture": "RomanBathLightingMap.png",
+          "tex_coord_set": 1
+        }
+      ]
+    },
+    {
+      "name": "RomanBath/BlueTile",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "bluetile.png"
+        },
+        {
+          "texture": "RomanBathLightingMap.png",
+          "tex_coord_set": 1
+        }
+      ]
+    },
+    {
+      "name": "RomanBath/RimSkirting",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "skirting.png"
+        },
+        {
+          "texture": "RomanBathLightingMap.png",
+          "tex_coord_set": 1
+        }
+      ]
+    }
+  ]
+}

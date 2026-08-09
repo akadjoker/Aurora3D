@@ -25,13 +25,14 @@ namespace Aurora
             constexpr u32 CHUNK_KEYS = 0x5359454B; // "KEYS"
 
             constexpr u32 MCF_MESH_MAGIC = 0x4D46434D; // "MCFM"
-            constexpr u32 CHUNK_MATS = 0x4D415453; // "MATS"
-            constexpr u32 CHUNK_VDCL = 0x4C434456; // "VDCL"
-            constexpr u32 CHUNK_VBUF = 0x46554256; // "VBUF"
-            constexpr u32 CHUNK_SURF = 0x46525553; // "SURF"
-            constexpr u32 CHUNK_IDXS = 0x53445849; // "IDXS"
-            constexpr u32 CHUNK_SKIN = 0x4E494B53; // "SKIN"
-            constexpr u32 CHUNK_SKLI = 0x494C4B53; // "SKLI"
+            constexpr u32 MCF_VERSION = 200;           // v2.00 - see MCFMeshFormat.hpp
+            constexpr u32 CHUNK_MATS = 0x4D415453;     // "MATS"
+            constexpr u32 CHUNK_VDCL = 0x4C434456;     // "VDCL"
+            constexpr u32 CHUNK_VBUF = 0x46554256;     // "VBUF"
+            constexpr u32 CHUNK_SURF = 0x46525553;     // "SURF"
+            constexpr u32 CHUNK_IDXS = 0x53445849;     // "IDXS"
+            constexpr u32 CHUNK_SKIN = 0x4E494B53;     // "SKIN"
+            constexpr u32 CHUNK_SKLI = 0x494C4B53;     // "SKLI"
 
             constexpr u8 MCFS_POSITION = 1;
             constexpr u8 MCFS_NORMAL = 2;
@@ -40,7 +41,11 @@ namespace Aurora
 
             constexpr u32 MCFSURF_SKINNED = 1u << 0;
 
-            struct VdclElement { u8 semantic, type, buffer, index; u16 offset; };
+            struct VdclElement
+            {
+                u8 semantic, type, buffer, index;
+                u16 offset;
+            };
 
             float readF32(ByteArray &r)
             {
@@ -100,7 +105,15 @@ namespace Aurora
                     Log::error("MCFReader: '%s' is big-endian - not supported", filename.c_str());
                     return false;
                 }
-                (void)version; // no behavioural difference between versions yet
+                if (version != MCF_VERSION)
+                {
+                    Log::error("MCFReader: '%s' is version %u.%02u, expected %u.%02u - "
+                               "v1.01 files embedded material data inline and are no longer "
+                               "readable; re-export from source",
+                               filename.c_str(), version / 100, version % 100,
+                               MCF_VERSION / 100, MCF_VERSION % 100);
+                    return false;
+                }
                 return true;
             }
         } // namespace
@@ -239,8 +252,14 @@ namespace Aurora
             // skinned-vertex bookkeeping that loader needs for CPU skinning
             // (Aurora skins on the GPU, so raw joints/weights go straight into
             // the interleaved vertex buffer instead).
-            struct SkinJoints { u8 j[4]; };
-            struct SkinWeights { float w[4]; };
+            struct SkinJoints
+            {
+                u8 j[4];
+            };
+            struct SkinWeights
+            {
+                float w[4];
+            };
 
             struct RawSurf
             {
@@ -256,7 +275,7 @@ namespace Aurora
 
             // Reads one CHUNK_SURF's nested chunks (already positioned right
             // after matIndex/flags; caller passes the surf's own end offset).
-            void readSurfBody(ByteArray& data, size_t surfEnd, RawSurf& s)
+            void readSurfBody(ByteArray &data, size_t surfEnd, RawSurf &s)
             {
                 while (data.canRead(8) && data.tell() < surfEnd)
                 {
@@ -271,7 +290,8 @@ namespace Aurora
                         s.vbufStride = data.readU32();
                         size_t payload = nestedEnd - data.tell();
                         s.vbuf.resize(payload);
-                        if (payload > 0) data.readBytes(s.vbuf.data(), payload);
+                        if (payload > 0)
+                            data.readBytes(s.vbuf.data(), payload);
                         s.hasVbuf = true;
                     }
                     else if (nestedId == CHUNK_IDXS)
@@ -291,11 +311,15 @@ namespace Aurora
                         for (u32 i = 0; i < skinVCount; ++i)
                         {
                             SkinJoints j;
-                            j.j[0] = data.readU8(); j.j[1] = data.readU8();
-                            j.j[2] = data.readU8(); j.j[3] = data.readU8();
+                            j.j[0] = data.readU8();
+                            j.j[1] = data.readU8();
+                            j.j[2] = data.readU8();
+                            j.j[3] = data.readU8();
                             SkinWeights w;
-                            w.w[0] = readF32(data); w.w[1] = readF32(data);
-                            w.w[2] = readF32(data); w.w[3] = readF32(data);
+                            w.w[0] = readF32(data);
+                            w.w[1] = readF32(data);
+                            w.w[2] = readF32(data);
+                            w.w[3] = readF32(data);
                             s.joints.push_back(j);
                             s.weights.push_back(w);
                         }
@@ -307,8 +331,8 @@ namespace Aurora
             }
         } // namespace
 
-        bool ReadMCFMesh(const std::string& filename, ByteArray& data, Mesh* outMesh,
-                         std::vector<MCFMaterialInfo>* outMaterials, std::string* outSkeletonLink)
+        bool ReadMCFMesh(const std::string &filename, ByteArray &data, Mesh *outMesh,
+                         std::vector<MCFMaterialInfo> *outMaterials, std::string *outSkeletonLink)
         {
             if (!outMesh)
                 return false;
@@ -318,8 +342,10 @@ namespace Aurora
             std::vector<VdclElement> vdcl;
             u32 declStride = 0;
             std::vector<RawSurf> raws;
-            if (outMaterials) outMaterials->clear();
-            if (outSkeletonLink) outSkeletonLink->clear();
+            if (outMaterials)
+                outMaterials->clear();
+            if (outSkeletonLink)
+                outSkeletonLink->clear();
 
             while (data.canRead(8))
             {
@@ -334,26 +360,8 @@ namespace Aurora
                     {
                         MCFMaterialInfo m;
                         m.name = readCStr(data);
-                        m.kind = data.readU8();
-                        m.baseColor.x = readF32(data);
-                        m.baseColor.y = readF32(data);
-                        m.baseColor.z = readF32(data);
-                        m.metallic = readF32(data);
-                        m.roughness = readF32(data);
-                        m.specular = readF32(data);
-                        m.shininess = readF32(data);
-                        u8 textureCount = data.readU8();
-                        m.textures.reserve(textureCount);
-                        for (u8 t = 0; t < textureCount; ++t)
-                        {
-                            MCFMaterialTexture tex;
-                            tex.type = data.readU8();
-                            tex.uvSet = data.readU8();
-                            tex.scale = readF32(data);
-                            tex.path = readCStr(data);
-                            m.textures.push_back(std::move(tex));
-                        }
-                        if (outMaterials) outMaterials->push_back(std::move(m));
+                        if (outMaterials)
+                            outMaterials->push_back(std::move(m));
                     }
                 }
                 else if (chunkId == CHUNK_VDCL)
@@ -371,7 +379,8 @@ namespace Aurora
                         e.offset = data.readU16();
                         u32 end = static_cast<u32>(e.offset) +
                                   (e.type == 5 ? 4u : (e.type == 4 ? 16u : (e.type == 3 ? 12u : (e.type == 2 ? 8u : 4u))));
-                        if (end > declStride) declStride = end;
+                        if (end > declStride)
+                            declStride = end;
                         vdcl.push_back(e);
                     }
                 }
@@ -386,7 +395,8 @@ namespace Aurora
                 else if (chunkId == CHUNK_SKLI)
                 {
                     std::string link = readCStr(data);
-                    if (outSkeletonLink) *outSkeletonLink = link;
+                    if (outSkeletonLink)
+                        *outSkeletonLink = link;
                 }
 
                 data.seek(static_cast<long long>(chunkEnd));
@@ -398,7 +408,7 @@ namespace Aurora
                 return false;
             }
 
-            for (const RawSurf& rs : raws)
+            for (const RawSurf &rs : raws)
             {
                 if (!rs.hasVbuf || rs.vbufVCount == 0)
                     continue;
@@ -407,12 +417,16 @@ namespace Aurora
                 // layout (CHUNK_VDCL) - authoring tools are free to order/pad
                 // fields however they like, this reader just needs to find them.
                 int posOff = -1, norOff = -1, uvOff = -1, tanOff = -1;
-                for (const VdclElement& e : vdcl)
+                for (const VdclElement &e : vdcl)
                 {
-                    if (e.semantic == MCFS_POSITION && posOff < 0) posOff = e.offset;
-                    else if (e.semantic == MCFS_NORMAL && norOff < 0) norOff = e.offset;
-                    else if (e.semantic == MCFS_TEXCOORD && e.index == 0 && uvOff < 0) uvOff = e.offset;
-                    else if (e.semantic == MCFS_TANGENT && tanOff < 0) tanOff = e.offset;
+                    if (e.semantic == MCFS_POSITION && posOff < 0)
+                        posOff = e.offset;
+                    else if (e.semantic == MCFS_NORMAL && norOff < 0)
+                        norOff = e.offset;
+                    else if (e.semantic == MCFS_TEXCOORD && e.index == 0 && uvOff < 0)
+                        uvOff = e.offset;
+                    else if (e.semantic == MCFS_TANGENT && tanOff < 0)
+                        tanOff = e.offset;
                 }
                 const u32 srcStride = rs.vbufStride > 0 ? rs.vbufStride : declStride;
                 const bool skinned = (rs.flags & MCFSURF_SKINNED) && rs.hasSkin &&
@@ -423,13 +437,13 @@ namespace Aurora
                 // authored/cached tangent channel; old MCF files without one are
                 // upgraded in memory through generateTangents() below.
                 const size_t dstStride = skinned ? (sizeof(float) * 8 + sizeof(float) * 4 + sizeof(float) * 4 + 4)
-                                                  : (sizeof(float) * 8 + sizeof(float) * 4);
+                                                 : (sizeof(float) * 8 + sizeof(float) * 4);
                 std::vector<u8> dst(dstStride * rs.vbufVCount);
 
                 for (u32 v = 0; v < rs.vbufVCount; ++v)
                 {
-                    const u8* row = rs.vbuf.data() + static_cast<size_t>(v) * srcStride;
-                    u8* out = dst.data() + static_cast<size_t>(v) * dstStride;
+                    const u8 *row = rs.vbuf.data() + static_cast<size_t>(v) * srcStride;
+                    u8 *out = dst.data() + static_cast<size_t>(v) * dstStride;
 
                     float px = 0.f, py = 0.f, pz = 0.f;
                     if (posOff >= 0)
@@ -452,17 +466,22 @@ namespace Aurora
                         std::memcpy(&uvv, row + uvOff + 4, 4);
                     }
 
-                    float* fout = reinterpret_cast<float*>(out);
-                    fout[0] = px; fout[1] = py; fout[2] = pz;
-                    fout[3] = nx; fout[4] = ny; fout[5] = nz;
-                    fout[6] = u;  fout[7] = uvv;
+                    float *fout = reinterpret_cast<float *>(out);
+                    fout[0] = px;
+                    fout[1] = py;
+                    fout[2] = pz;
+                    fout[3] = nx;
+                    fout[4] = ny;
+                    fout[5] = nz;
+                    fout[6] = u;
+                    fout[7] = uvv;
                     if (tanOff >= 0)
                         std::memcpy(out + sizeof(float) * 8, row + tanOff, sizeof(float) * 4);
 
                     if (skinned)
                     {
-                        const SkinJoints& j = rs.joints[v];
-                        const SkinWeights& w = rs.weights[v];
+                        const SkinJoints &j = rs.joints[v];
+                        const SkinWeights &w = rs.weights[v];
                         std::memcpy(out + sizeof(float) * 12, w.w, sizeof(float) * 4);
                         out[sizeof(float) * 12 + sizeof(float) * 4 + 0] = j.j[0];
                         out[sizeof(float) * 12 + sizeof(float) * 4 + 1] = j.j[1];
@@ -471,11 +490,11 @@ namespace Aurora
                     }
                 }
 
-                SubMesh* sm = outMesh->createSubMesh();
+                SubMesh *sm = outMesh->createSubMesh();
                 if (outMaterials && rs.matIndex < outMaterials->size())
                     sm->materialName = (*outMaterials)[rs.matIndex].name;
 
-                VertexDeclaration* decl = sm->vertexData->vertexDeclaration;
+                VertexDeclaration *decl = sm->vertexData->vertexDeclaration;
                 decl->addElement(0, 0, VET_FLOAT3, VES_POSITION);
                 decl->addElement(0, sizeof(float) * 3, VET_FLOAT3, VES_NORMAL);
                 decl->addElement(0, sizeof(float) * 6, VET_FLOAT2, VES_TEXTURE_COORDINATES, 0);
@@ -487,7 +506,7 @@ namespace Aurora
                 }
 
                 sm->vertexData->vertexCount = rs.vbufVCount;
-                HardwareVertexBuffer* vb = new HardwareVertexBuffer(dstStride, rs.vbufVCount, HBU_STATIC);
+                HardwareVertexBuffer *vb = new HardwareVertexBuffer(dstStride, rs.vbufVCount, HBU_STATIC);
                 vb->lock();
                 std::memcpy(vb->getDataPtr(), dst.data(), dst.size());
                 vb->unlock();
@@ -495,7 +514,7 @@ namespace Aurora
 
                 bool need32 = rs.indices.size() > 0xFFFF || rs.vbufVCount > 0xFFFF;
                 HardwareIndexBuffer::IndexType idxType = need32 ? HardwareIndexBuffer::IT_32BIT : HardwareIndexBuffer::IT_16BIT;
-                HardwareIndexBuffer* ib = new HardwareIndexBuffer(idxType, rs.indices.size(), HBU_STATIC);
+                HardwareIndexBuffer *ib = new HardwareIndexBuffer(idxType, rs.indices.size(), HBU_STATIC);
                 ib->lock();
                 if (need32)
                 {
@@ -503,8 +522,9 @@ namespace Aurora
                 }
                 else
                 {
-                    uint16_t* idst = static_cast<uint16_t*>(ib->getDataPtr());
-                    for (size_t i = 0; i < rs.indices.size(); ++i) idst[i] = static_cast<uint16_t>(rs.indices[i]);
+                    uint16_t *idst = static_cast<uint16_t *>(ib->getDataPtr());
+                    for (size_t i = 0; i < rs.indices.size(); ++i)
+                        idst[i] = static_cast<uint16_t>(rs.indices[i]);
                 }
                 ib->unlock();
                 sm->indexData->indexCount = rs.indices.size();

@@ -11,9 +11,8 @@ uniform mat4 uView;
 uniform mat4 uProj;
 
 // GPU skinning - see shadow_caster.vert's own comment on this block.
-#define AURORA_MAX_BONES 64
 uniform mat4 uBoneMatrices[AURORA_MAX_BONES];
-uniform float uUseSkinning;
+uniform bool uUseSkinning;
 
 out vec2 vUV;
 
@@ -21,7 +20,7 @@ void main()
 {
     vUV = aUV;
     vec3 localPos = aPos;
-    if (uUseSkinning > 0.5)
+    if (uUseSkinning)
     {
         mat4 skin = aBlendWeights.x * uBoneMatrices[int(aBlendIndices.x)] +
                     aBlendWeights.y * uBoneMatrices[int(aBlendIndices.y)] +

@@ -35,7 +35,12 @@ constexpr u32 MCF_MESH_MAGIC = 0x4D46434D; // "MCFM"  mesh
 constexpr u32 MCF_SKEL_MAGIC = 0x5346434D; // "MCFS"  skeleton
 constexpr u32 MCF_ANIM_MAGIC = 0x4146434D; // "MCFA"  animation
 
-constexpr u32 MCF_VERSION = 101;           // v1.01
+// v2.00 - breaking change from v1.01: CHUNK_MATS is now a plain list of
+// material NAMES (no color/texture/kind data at all). Real material
+// definitions live entirely in the sibling "<mesh>.materials.json" file
+// (Aurora::Scene::MaterialSerializer, paired by MeshManager::materialLibraryOf).
+// v1.01 files are rejected outright - no reader support for the old payload.
+constexpr u32 MCF_VERSION = 200;
 
 // Header flags
 constexpr u32 MCF_FLAG_BIG_ENDIAN = 1 << 0;
@@ -81,24 +86,6 @@ enum MCFType : u8
     MCFT_USHORT4 = 10, // 8 bytes
 };
 
-// ── Material kinds (MATS.kind) ──
-enum MCFMaterialKind : u8
-{
-    MCFK_BASIC      = 0,
-    MCFK_REFLECTIVE = 1,
-    MCFK_PBR        = 2,
-};
-
-// ── Texture types (per-texture in MATS) ──
-enum MCFTextureType : u8
-{
-    MCFTEX_ALBEDO   = 0,
-    MCFTEX_NORMAL   = 1,
-    MCFTEX_DETAIL   = 2,
-    MCFTEX_LIGHTMAP = 3,
-    MCFTEX_EMISSIVE = 4,
-};
-
 // ── Surface flags (SURF.flags) ──
 constexpr u32 MCFSURF_SKINNED = 1 << 0;
 constexpr u32 MCFSURF_TWO_SIDED = 1 << 1;
@@ -128,20 +115,12 @@ enum MCFImageFormat : u8
 
 // ── MCF (mesh) top-level chunks ────────────────────────────────────────────
 //
-// CHUNK_MATS:
-//   u32 count
-//   per material:
-//     cstr name
-//     u8  kind                      MCFMaterialKind
-//     f32 baseColor[3]
-//     f32 metallic, roughness, specular, shininess
-//     u8  textureCount              only EXISTING textures are stored (no empty)
-//     per texture:
-//       u8  type                    MCFTextureType (0=albedo,1=normal,2=detail,
-//                                                   3=lightmap,4=emissive)
-//       u8  uvSet                   which UV SET this texture samples
-//       f32 scale                   tiling scale (1.0 = none)
-//       cstr path
+// CHUNK_MATS:   (name-only slot table - SURF.materialIndex points into this.
+//   u32 count    Real material data - color, textures, techniques/passes -
+//   per material: lives in the sibling "<mesh>.materials.json", not here.)
+//     cstr name  Names missing from the source mesh are auto-generated as
+//                "material0", "material1", ... in submesh order (see
+//                MCFWriter.cpp) rather than collapsed into one shared slot.
 //
 // CHUNK_VDCL:   (declares EXACTLY the elements each vertex has — per mesh)
 //   u32 elementCount

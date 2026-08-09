@@ -80,6 +80,16 @@ enum AutoConstantType
 // sync with any GLSL array size using these auto-constants.
 static const size_t AURORA_MAX_LIGHTS = 8;
 
+// Skinning palette size. Both of these are injected into every shader as a
+// #define by GpuProgram::compile(), so GLSL and C++ cannot drift apart - they
+// used to be written out by hand in each shader file, and had already drifted
+// (shadow_caster_alpha.vert declared 64 bones while every other shader said
+// 90, which silently truncates any mesh with more - Sinbad has 69).
+static const size_t AURORA_MAX_BONES = 90;
+
+// Must match CascadedShadowMap::MAX_CASCADES - injected for the same reason.
+static const size_t AURORA_MAX_CASCADES = 4;
+
 // Per-light values the RenderSystem hands to shaders via ACT_LIGHT_*.
 struct LightAutoParams
 {

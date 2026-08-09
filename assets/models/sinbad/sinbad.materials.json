@@ -1,0 +1,95 @@
+{
+  "materials": [
+    {
+      "name": "Sinbad/Body",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/sinbad_body.tga"
+        }
+      ]
+    },
+    {
+      "name": "Sinbad/Eyes",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/sinbad_body.tga"
+        }
+      ]
+    },
+    {
+      "name": "Sinbad/Teeth",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/sinbad_body.tga"
+        }
+      ]
+    },
+    {
+      "name": "Sinbad/Clothes",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/sinbad_clothes.tga"
+        }
+      ]
+    },
+    {
+      "name": "Sinbad/Gold",
+      "diffuse": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/sinbad_clothes.tga"
+        }
+      ]
+    },
+    {
+      "name": "Sinbad/Spikes",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/sinbad_clothes.tga"
+        }
+      ]
+    },
+    {
+      "name": "Sinbad/Sheaths",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/sinbad_sword.tga"
+        }
+      ]
+    }
+  ]
+}

@@ -103,6 +103,18 @@ void GpuProgram::release()
 // explicit default precision (GLSL ES has no implicit default for floats).
 // Vertex/fragment/geometry sources are otherwise written to be shared
 // as-is across all four - no #ifdef soup per shader file.
+// Engine-wide constants every shader can rely on, injected rather than
+// duplicated per file. Anything that must agree between C++ and GLSL belongs
+// here.
+static std::string buildShaderDefines()
+{
+    std::string d;
+    d += "#define AURORA_MAX_LIGHTS " + std::to_string(AURORA_MAX_LIGHTS) + "\n";
+    d += "#define AURORA_MAX_BONES " + std::to_string(AURORA_MAX_BONES) + "\n";
+    d += "#define AURORA_MAX_CASCADES " + std::to_string(AURORA_MAX_CASCADES) + "\n";
+    return d;
+}
+
 static std::string buildShaderHeader(GpuProgram::Type type)
 {
 #if defined(AURORA_GL_ANDROID) || defined(AURORA_GL_WEB)
@@ -137,7 +149,21 @@ bool GpuProgram::compile()
     bool hasOwnVersion = firstNonSpace != std::string::npos &&
         resolvedSource.compare(firstNonSpace, 8, "#version") == 0;
 
-    std::string full = hasOwnVersion ? resolvedSource : (buildShaderHeader(mType) + resolvedSource);
+    // Defines must follow #version but precede any code. When the source
+    // brings its own #version we splice them in after that line; otherwise
+    // they ride along with the platform header.
+    std::string full;
+    if (hasOwnVersion)
+    {
+        size_t eol = resolvedSource.find('\n', firstNonSpace);
+        if (eol == std::string::npos) eol = resolvedSource.size();
+        else ++eol;
+        full = resolvedSource.substr(0, eol) + buildShaderDefines() + resolvedSource.substr(eol);
+    }
+    else
+    {
+        full = buildShaderHeader(mType) + buildShaderDefines() + resolvedSource;
+    }
     const char* src = full.c_str();
     glShaderSource(mShader, 1, &src, nullptr);
     glCompileShader(mShader);

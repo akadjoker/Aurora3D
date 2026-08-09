@@ -14,8 +14,9 @@ unsigned int Material::sNextId = 0;
 Pass::Pass()
     : mVertexProgram(nullptr), mFragmentProgram(nullptr), mLinkedProgram(nullptr), mProgramLinkFailed(false),
       mDepthWrite(true), mDepthCheck(true), mDepthFunc(CMPF_LESS),
-      mPolygonOffset(false), mPolygonOffsetFactor(0.0f), mPolygonOffsetUnits(0.0f), mCullMode(CULL_ANTICLOCKWISE),
-      mBlendEnabled(false), mBlendSrc(SBF_ONE), mBlendDst(SBF_ZERO)
+      mPolygonOffset(false), mPolygonOffsetFactor(0.0f), mPolygonOffsetUnits(0.0f), mCullMode(CULL_CLOCKWISE),
+      mBlendEnabled(false), mBlendSrc(SBF_ONE), mBlendDst(SBF_ZERO),
+      mAmbient(1.0f, 1.0f, 1.0f), mDiffuse(1.0f, 1.0f, 1.0f), mEmissive(0.0f, 0.0f, 0.0f)
 {
 }
 
@@ -71,6 +72,31 @@ void Pass::setTextureUnitTexture(unsigned short unit, Texture* texture)
         {
             tu.texture = texture;
             tu.frames.clear();
+            return;
+        }
+    }
+}
+
+void Pass::setTextureUnitScale(unsigned short unit, float scaleX, float scaleY)
+{
+    for (auto& tu : mTextureUnits)
+    {
+        if (tu.unit == unit)
+        {
+            tu.scaleX = scaleX;
+            tu.scaleY = scaleY;
+            return;
+        }
+    }
+}
+
+void Pass::setTextureUnitAnimated(unsigned short unit, const std::vector<Texture*>& frames, float fps)
+{
+    for (auto& tu : mTextureUnits)
+    {
+        if (tu.unit == unit)
+        {
+            tu.setAnimatedTextures(frames, fps);
             return;
         }
     }
@@ -234,6 +260,120 @@ void MaterialManager::remove(const std::string& name)
         delete it->second;
         mMaterials.erase(it);
     }
+}
+
+namespace
+{
+// Embedded, no asset files needed - same convention as Batch.cpp's built-in
+// shaders. uProj/uView/uModel are auto-uploaded by RenderSystem::applyPass/
+// renderSubMesh, same as every other material.
+const char* FlatColorVertexSource = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform mat4 uModel;
+
+void main()
+{
+    gl_Position = uProj * uView * uModel * vec4(aPos, 1.0);
+}
+)";
+
+const char* FlatColorFragmentSource = R"(#version 330 core
+out vec4 FragColor;
+
+uniform vec3 uColor;
+
+void main()
+{
+    FragColor = vec4(uColor, 1.0);
+}
+)";
+} // namespace
+
+Material* MaterialManager::createFlatColor(const std::string& name, const Vec3& color)
+{
+    GpuProgramManager& gpm = GpuProgramManager::getSingleton();
+    GpuProgram* vs = gpm.getByName("Aurora_FlatColor_vs");
+    if (!vs) vs = gpm.createProgram("Aurora_FlatColor_vs", FlatColorVertexSource, GpuProgram::VERTEX_PROGRAM);
+    GpuProgram* fs = gpm.getByName("Aurora_FlatColor_fs");
+    if (!fs) fs = gpm.createProgram("Aurora_FlatColor_fs", FlatColorFragmentSource, GpuProgram::FRAGMENT_PROGRAM);
+
+    Material* material = create(name);
+    Pass* pass = material->createTechnique()->createPass();
+    pass->setVertexProgram("Aurora_FlatColor_vs");
+    pass->setFragmentProgram("Aurora_FlatColor_fs");
+    pass->setDepthWrite(true);
+    pass->setDepthCheck(true);
+    pass->getFragmentProgramParameters()->setNamedConstant("uColor", color.x, color.y, color.z);
+    return material;
+}
+
+void MaterialManager::setSurfaceProgram(const std::string& vertexFile, const std::string& fragmentFile)
+{
+    // Registered under a reserved kind name so it shares createFromProgram()'s
+    // caching; callers never spell this name.
+    registerProgramKind("__surface", vertexFile, fragmentFile);
+}
+
+Material* MaterialManager::createSurface(const std::string& name)
+{
+    // The engine ships a standard surface shader, so nothing has to be
+    // configured for a scene to draw: assets/shaders/standard.* handles
+    // skinned/static, shadowed/unshadowed, lightmapped or not, lit or unlit,
+    // all from uniforms the renderer sets out of mesh and scene state.
+    // setSurfaceProgram() is an OVERRIDE for a project that wants different
+    // shading - not boilerplate every demo must repeat.
+    if (mProgramKinds.find("__surface") == mProgramKinds.end())
+        setSurfaceProgram("shaders/standard.vert", "shaders/standard.frag");
+    return createFromProgram(name, "__surface");
+}
+
+void MaterialManager::registerProgramKind(const std::string& program, const std::string& vertexFile,
+                                          const std::string& fragmentFile)
+{
+    mProgramKinds[program] = ProgramKind{vertexFile, fragmentFile};
+}
+
+Material* MaterialManager::createFromProgram(const std::string& name, const std::string& program)
+{
+    // No kind is registered implicitly, "default" included - each demo
+    // decides what its own "default" (and any other kind) actually is by
+    // calling registerProgramKind() itself at startup. Two demos can point
+    // "default" at completely different shader files.
+    auto it = mProgramKinds.find(program);
+    if (it == mProgramKinds.end())
+    {
+        Log::error("MaterialManager: unregistered program kind '%s' (material '%s')",
+                   program.c_str(), name.c_str());
+        return nullptr;
+    }
+
+    // One GpuProgram pair per kind, shared by every material using it -
+    // GpuProgramManager::createProgramFromFile() already dedupes by name.
+    const std::string vsName = "Aurora_Program_" + program + "_vs";
+    const std::string fsName = "Aurora_Program_" + program + "_fs";
+    GpuProgramManager& gpm = GpuProgramManager::getSingleton();
+    if (!gpm.getByName(vsName) && !gpm.createProgramFromFile(vsName, it->second.vertexFile, GpuProgram::VERTEX_PROGRAM))
+        return nullptr;
+    if (!gpm.getByName(fsName) && !gpm.createProgramFromFile(fsName, it->second.fragmentFile, GpuProgram::FRAGMENT_PROGRAM))
+        return nullptr;
+
+    Material* material = create(name);
+    material->setProgram(program);
+    Pass* pass = material->createTechnique()->createPass();
+    pass->setVertexProgram(vsName);
+    pass->setFragmentProgram(fsName);
+    pass->setDepthWrite(true);
+    pass->setDepthCheck(true);
+    return material;
+}
+
+void MaterialManager::updateAll(float dt)
+{
+    for (auto& kv : mMaterials)
+        if (kv.second) kv.second->update(dt);
 }
 
 void MaterialManager::removeAll()

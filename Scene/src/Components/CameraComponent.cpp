@@ -14,7 +14,22 @@ namespace Aurora
 
         Mat4 CameraComponent::getViewMatrix() const
         {
-            return Mat4::Inverse(getOwner()->getWorldTransform());
+            Mat4 view = Mat4::Inverse(getOwner()->getWorldTransform());
+            if (!mReflect) return view;
+
+            // Mirror the world across y = mReflectHeight (y' = 2h - y), then
+            // flip view-space Y so the camera keeps its up vector - equivalent
+            // to placing the camera below the surface with its pitch inverted.
+            // The two flips cancel: the result is a proper rotation, so
+            // triangle winding/culling needs no separate compensation.
+            Mat4 mirror = Mat4::Identity();
+            mirror.c[1][1] = -1.0f;
+            mirror.c[3][1] = 2.0f * mReflectHeight;
+
+            Mat4 flipY = Mat4::Identity();
+            flipY.c[1][1] = -1.0f;
+
+            return flipY * (view * mirror);
         }
 
         Mat4 CameraComponent::getProjectionMatrix(float aspect) const

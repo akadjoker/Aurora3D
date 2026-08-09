@@ -12,14 +12,13 @@ uniform mat4 uView;
 uniform mat4 uProj;
 
  
-#define AURORA_MAX_BONES 90
 uniform mat4 uBoneMatrices[AURORA_MAX_BONES];
-uniform float uUseSkinning;
+uniform bool uUseSkinning;
 
 void main()
 {
     vec3 localPos = aPos;
-    if (uUseSkinning > 0.5)
+    if (uUseSkinning)
     {
         mat4 skin = aBlendWeights.x * uBoneMatrices[int(aBlendIndices.x)] +
                     aBlendWeights.y * uBoneMatrices[int(aBlendIndices.y)] +

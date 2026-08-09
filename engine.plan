@@ -1,0 +1,264 @@
+# Engine plan - move what the demos still do by hand into the engine
+
+Companion to material.plan. That one settled how a *material* is described;
+this one is about the remaining work the demos are doing that the engine
+should own.
+
+## Where we actually are
+
+Already in the engine (done, not to redo):
+
+- `Aurora::Sky` - procedural / box / dome / plane, owned by `Scene`, drawn by
+  `Scene::render()`, fed the scene's own sun direction + ambient. Ogre's
+  `drawFirst` trade-off exposed via `setDrawFirst()`, with the queue split
+  (`RenderPipeline::canSplit/renderOpaque/renderTransparent`) that a
+  depth-tested sky needs.
+- `CameraComponent::enableReflection()` - planar mirror camera, so a
+  reflection pass is "turn it on, render normally, turn it off".
+- `RenderSystem::setClipPlane()` - world-space clip plane on the fixed
+  uniform contract (`uClipPlane`, zero normal = off).
+- `Texture::loadCubeFromFiles()` - Ogre's `cubic_texture <base> separateUV`
+  six-face convention.
+- `MaterialManager::updateAll()` + `Pass::setTextureUnitAnimated()` - Ogre's
+  `anim_texture`.
+- Mesh loader keeps every attribute the asset has (5 UV sets, tangents,
+  vertex colour) instead of position/normal/UV0.
+- Lightmaps: second UV set through to `uLightmapTex`, chosen in the material
+  by Ogre's own `tex_coord_set`.
+- `Scene::setSunHour()` drives sun direction *and* colour/intensity, so sky
+  and scene lighting agree on the time of day.
+
+## What's still manual, measured
+
+| | lines | what |
+|---|---|---|
+| `FresnelDemo/main.cpp` | 351 | of which **32** are the per-frame reflection/refraction/clip-plane orchestration |
+| `OceanDemo/main.cpp` | 223 | of which **14** are `setNamedConstant` calls that are really material data |
+
+Both demos also hand-register program kinds and hand-load textures that the
+material system could resolve.
+
+
+## THE ARCHITECTURE (decided - this supersedes "program" in material.plan)
+
+Three inputs decide a draw. They come from three different places and must
+never be mixed:
+
+| input | examples | owner |
+|---|---|---|
+| surface data | diffuse, emissive, metallic/roughness/ao, textures, lighting on/off, blend, cull | **Material** |
+| capabilities | has bones, has tangents, has UV1 | **Mesh** (the asset) |
+| context | ambient, sun, shadows on/off, render mode, forward/deferred | **Scene / pipeline** |
+
+A material therefore carries NO `program` and NO `ambient`:
+
+- `ambient` is scene lighting, identical for every surface - it was already
+  dead in the C++ (RenderSystem overwrote the pass value with the scene's
+  every draw), so removing it changes nothing but the confusion.
+- `program` was the material asserting things it cannot know (is this mesh
+  skinned? are shadows on? is this a debug view?). razor3d never does this -
+  `SceneRenderer::shaderOf()` picks the shader by inspecting the material's
+  own contents and type. That is the model.
+
+### How the shader is chosen, mechanically
+
+The renderer owns one **standard surface program** and picks per draw. It
+needs no permutation compiler, because the existing shader already branches
+on uniforms the engine sets from context:
+
+    skinned or not   <- uUseSkinning     (set from whether a bone palette is bound)
+    shadowed or not  <- uCsmNumCascades  (0 => Aurora_SampleCSM returns 1.0)
+    lightmapped      <- uUseLightmapTex  (set from whether such a unit is bound)
+    unlit            <- uUnlit           (render mode / material lighting flag)
+
+So "Sinbad with no lights and no shadows, simple to look at" is not a
+different material, mesh, or shader - it is:
+
+    scene.getShadows().disable();
+    scene.setRenderMode(Scene::RM_UNLIT);
+
+Nothing in the asset changes. That is the versatility test this design has
+to pass.
+
+Water/ocean/sky are NOT variants of a surface - their lighting math is
+genuinely different - so they stay separate programs, selected the way
+razor3d selects them: by the component/node type (a WaterComponent is drawn
+by the water program), never by a string in a material file.
+
+Later, if profiling asks for it, the runtime branches can become #define
+permutations (GpuProgram::compile() already prepends a header, so injecting
+defines and keying the program cache on them is a small change). That is an
+optimisation of this design, not a change to it.
+
+## 0. The principle: everything hangs off Scene
+
+`main()` should say *what* the scene contains, never *how* a frame is
+assembled. `Sky` is the shape to copy - the demo says
+`scene.getSky().setProcedural()` and never thinks about it again; the pass
+order, the uniforms, the sun coupling all live in `Scene::render()`.
+
+Target frame, all inside `Scene::render()`, each step skipped when unused:
+
+```
+shadow pass    (CSM cascades)        <- section 1
+water passes   (reflection/refraction RTTs)  <- section 2
+sky (drawFirst)                       [done]
+opaque queue
+sky (drawLast)                        [done]
+transparent queue
+```
+
+## 1. Cascaded shadow maps into Scene
+
+`Scene::updateShadowMaps()` already exists and works (`CSM_FIT_SIMPLE`,
+texel-snapped, the fit modes are already compared and settled). What's *not*
+in the engine is everything around it - Demos/Deprecated/RenderShadowDemo
+still does all of this by hand:
+
+1. `CascadedShadowMap csm; csm.create(2048, 4);`
+2. builds the caster `Material`
+3. `createProgramFromFile("csm_scene_vs"/"csm_scene_fs")` and assigns those
+   programs to every lit pass by hand
+4. `scene.updateShadowMaps(rs, csm, casterMat, aspect, fitMode)` per frame
+5. `rs.setShadowMap(&csm)` before the main pass, `nullptr` after
+6. `csm.release()` at shutdown
+
+Only (4) is scene logic; the rest is boilerplate every shadowed demo repeats.
+Proposal, mirroring `getSky()`:
+
+```cpp
+scene.getShadows().enable(2048, 4);   // resolution, cascades
+scene.getShadows().setFitMode(CSM_FIT_SIMPLE);
+```
+
+- `Scene` owns the `CascadedShadowMap` and the caster material (created from
+  a registered program kind, so no `createProgramFromFile` in a demo).
+- `Scene::render()` runs the cascade pass first and does the
+  `setShadowMap(&csm)` / `nullptr` bracketing itself.
+- Release happens in `Scene`'s destructor, not the demo's tail.
+
+The shaders already exist (`csm_scene.vert/.frag`, `shadow_csm.glsl`) and the
+sampling contract is already fixed-name, so this is plumbing and ownership,
+not new rendering work. Deprecated demos stay as the reference for what the
+manual version did.
+
+Open question: does a lit material opt in to shadows by using a
+shadow-capable *program kind* (`"default_shadowed"`), or does the engine swap
+the program when shadows are on? The first is explicit and matches the
+program-kind mechanism we already have; the second keeps materials unaware.
+
+## 2. Water as a component (the 32 lines)
+
+Today a demo hand-writes: hide water -> enable reflection -> set clip plane ->
+render -> disable -> swap target -> clip the other way -> render -> restore.
+Every water surface in every demo would repeat it.
+
+razor3d's answer is `WaterNode` / `OceanNode : WaterNode` / `MirrorNode`
+collected by `SceneRenderer::capture_water_and_mirrors()`, which owns the
+FBOs and runs the extra views before the main one. Aurora's equivalent is a
+component, since unlike `Sky` a water surface genuinely *is* a positioned
+object with bounds:
+
+- `WaterComponent` on a GameObject: owns its two `RenderTexture`s, its
+  surface height (from the owner's transform), and its material.
+- `Scene::render()` collects them and, before the main view, runs each one's
+  reflection + refraction passes - the same code that's currently inline in
+  FresnelDemo, written once.
+- `OceanComponent` as the cube-map variant (no RTT at all), so both demos'
+  water becomes "add a component, set a few values".
+
+Open question worth deciding before writing it: **one component with a mode,
+or two types?** razor3d subclasses (`OceanNode : WaterNode`); Aurora's
+component model would more naturally use one component with a
+`setReflection(Planar|CubeMap)`.
+
+## 3. Material parameters vs. the no-uniform-names rule
+
+This is the real tension and I don't want to guess it.
+
+material.plan rule 3 says a material carries *appearance data only* and
+"never names a shader, a program, or a uniform". But OceanDemo sets 14
+shader-specific values by hand (`uWaveAmp`, `uFresnelBias`, `uHdrMultiplier`,
+`uDeepColor`...). Those are genuinely appearance data - they're exactly what
+Ogre's `Ocean.material` stores - yet they don't fit `ambient`/`diffuse`/
+`texture_units`, and putting `"uWaveAmp": 1.8` in JSON *is* naming a uniform.
+
+Three ways out:
+
+- **(a) Per-program parameter block.** JSON gets `"parameters": { ... }` whose
+  keys are the program kind's own documented vocabulary, not raw uniform
+  names - the kind maps `wave_amp` -> `uWaveAmp`. Keeps materials free of
+  uniform names; costs a small mapping table per kind.
+- **(b) Named presets in code.** The engine ships `registerProgramDefaults
+  ("ocean", {...})` and materials only override. Demos shrink, JSON schema
+  unchanged, but the values live in C++ again.
+- **(c) Leave it.** Shader-specific tuning stays demo code; only the common
+  vocabulary is JSON. Honest, but every ocean everywhere repeats 14 lines.
+
+My recommendation is **(a)** - it's the only one that gets Ogre's own
+`Ocean.material` expressible as data, which has been the goal throughout.
+
+## 4. Program kinds from data
+
+Each demo currently calls `registerProgramKind()` for every kind it uses.
+That table is engine configuration, not demo logic: a
+`shaders/programs.json` listing kind -> vert/frag would let a material
+reference any registered kind with no demo involvement. Small, and it makes
+`.materials.json` files portable between demos.
+
+
+## 6. Local light shadows (point/spot) - forward AND deferred
+
+`Light::setCastShadows()` exists and does nothing ("the forward/deferred
+pipelines don't consume it yet" - Light.h:83). Only the sun casts. This is
+the one missing lighting capability.
+
+Model taken from razor3d (proven, and it already serves two consumers):
+
+- **Slots, not per-light maps.** 2 point + 2 spot shadow-casting lights get a
+  slot; the rest still light, they just don't cast. Bounded memory, bounded
+  uniforms.
+- A point light renders 6 cube faces of distance; a spot renders one
+  projective depth map.
+- Each light carries its slot index (-1 = none) so the shader knows which
+  sampler to read.
+
+**Deferred stays supported.** The sampling functions live in a shared
+`shaders/shadow_local.glsl`, included by BOTH `forward_lighting.glsl` (inside
+its per-light loop) and `deferred_light.frag` (for the one light that pass is
+resolving). Rendering the maps is pipeline-agnostic - only consumption
+differs, and that difference is one include.
+
+Fixed uniform contract (engine-uploaded, never named by a material):
+
+    uPointShadow0/1   samplerCube   distance cubes
+    uSpotShadow0/1    sampler2D     projective depth
+    uSpotShadowMat[2] mat4          spot view-projection
+    uLightShadowSlot[AURORA_MAX_LIGHTS]  float, -1 = this light doesn't cast
+
+Owned by `SceneShadows` alongside the sun's CSM, so a demo says only
+`light.setCastShadows(true)` and the slot assignment/rendering is automatic.
+
+## 5. Deferred / still open
+
+- Skyplane exists; Ogre's bowed variant does not (we intersect the ray
+  analytically instead - better, but worth noting it's a deliberate divergence).
+- Sky drawn between opaque and transparent only when the pipeline
+  `canSplit()`; deferred falls back to drawing first.
+- Camera crossing the water plane is handled in FresnelDemo, not the engine -
+  it should move with the water component.
+- `morning.jpg` cube faces are glTF2_IBL stand-ins; real ones would just drop in.
+
+## Suggested order
+
+1. **(1) Shadows into Scene** - the machinery already exists and is proven;
+   this is ownership + pass order, the lowest-risk way to establish the
+   "everything via Scene" shape on something real.
+2. **(2) WaterComponent** - biggest duplicated win (32 lines/demo), proven
+   reference in razor3d.
+3. **(3a) parameter block** - unblocks real `.materials.json` for ocean/water.
+4. **(4) programs.json** - small, cleans both demos' startup.
+
+Nothing here deletes the existing demos: FresnelDemo/OceanDemo become the
+proof that main() shrank, and Demos/Deprecated stays as the record of what
+the manual version looked like.

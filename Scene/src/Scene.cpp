@@ -52,8 +52,27 @@ namespace Aurora
             }
 
             mSunHour = std::fmod(hours, 24.0f);
-            mSunLight.setDirection(sunDirectionFromHour(mSunHour));
-            mSunLight.setVisible(true);
+            const Vec3 dir = sunDirectionFromHour(mSunHour);
+            mSunLight.setDirection(dir);
+
+            // Without this the scene stayed fully lit at midnight under a dark
+            // sky - the sun kept its full colour and just pointed upward from
+            // below the floor. Elevation drives both the intensity and the
+            // colour: warm and dim at the horizon, white overhead, off at
+            // night. Same curve the sky shader uses (see sky_procedural.frag),
+            // so scene and sky agree on what time it is.
+            const float sunHeight = -dir.y; // dir points the way light travels
+            const float day = Clamp((sunHeight + 0.08f) / 0.33f, 0.0f, 1.0f);
+            const float warm = 1.0f - day;
+            const float sunR = day * (1.0f + 0.35f * warm);
+            const float sunG = day * (1.0f + 0.10f * warm);
+            const float sunB = day;
+            mSunLight.setDiffuseColour(sunR, sunG, sunB);
+            mSunLight.setSpecularColour(sunR, sunG, sunB);
+
+            // Below the horizon the sun contributes nothing; leaving it
+            // "visible" would still cost a CSM update every frame.
+            mSunLight.setVisible(day > 0.0f);
         }
 
         Scene::~Scene()
@@ -183,6 +202,7 @@ namespace Aurora
             applyPendingRemoves();
             rs.setSunLight(&mSunLight);
             rs.setAmbientColour(mAmbientColour);
+            rs.setUnlit(mRenderMode == RM_UNLIT);
 
             // Collected once per frame, regardless of octree/camera state -
             // both queuing paths (octree hits and the plain tree walk) need
@@ -201,8 +221,68 @@ namespace Aurora
             int drawn = 0, total = 0;
             if (mActiveCamera)
             {
-                rs.setProjection(mActiveCamera->getProjectionMatrix(aspect));
-                rs.setView(mActiveCamera->getViewMatrix());
+                // Shadow pass first: it re-points proj/view at each cascade's
+                // light camera, so it has to finish before the main view's
+                // matrices are set below. Binding the map here (and clearing
+                // it after the queue) is what a demo used to do by hand.
+                if (mShadows.isEnabled())
+                {
+                    // The cascade loop binds its own FBO and a shadow-map-sized
+                    // viewport, and CascadedShadowMap::endCascade() deliberately
+                    // unwinds nothing - it expects the caller to rebind. Since
+                    // that caller is now render() rather than the demo, and the
+                    // demo already bound and cleared its target before calling
+                    // us, we have to put back exactly what it had. Otherwise the
+                    // whole main pass draws into the shadow map and the screen
+                    // stays empty.
+                    RenderTarget *prevTarget = rs.getRenderTarget();
+                    int vx = 0, vy = 0, vw = 0, vh = 0;
+                    rs.getViewport(vx, vy, vw, vh);
+
+                    mShadows.update(*this, rs, aspect);
+
+                    rs.setRenderTarget(prevTarget);
+                    rs.setViewport(vx, vy, vw, vh);
+                    rs.setShadowMap(mShadows.getShadowMap());
+                }
+                else
+                {
+                    rs.setShadowMap(nullptr);
+                }
+
+                const Mat4 proj = mActiveCamera->getProjectionMatrix(aspect);
+                const Mat4 view = mActiveCamera->getViewMatrix();
+                rs.setProjection(proj);
+                rs.setView(view);
+
+                // Background first, with depth test and write off, so the
+                // opaque queue simply draws over whatever it didn't cover and
+                // the transparent queue (water) still blends against it.
+                // Drawing it here rather than between the queues keeps
+                // RenderPipeline - which owns opaque/transparent ordering
+                // internally - untouched; the cost is one full-screen
+                // triangle's worth of overdraw.
+                // The sun light points the way the light travels, so the
+                // direction TO the sun is its negation.
+                // Derived from the view matrix, NOT from the camera's
+                // transform: in a reflection pass the view is mirrored across
+                // the water plane while the GameObject hasn't moved, and the
+                // sky rebuilds its view ray as (farPoint - eye). Feeding it
+                // the unmirrored eye against a mirrored matrix bends every
+                // ray, which is why the sun never showed up in the water.
+                const Vec3 skyEye = view.inverted().getTrans();
+                const Vec3 skySunDir = -mSunLight.getDirection();
+                const bool skyFirst = mSky.isActive() && mSky.getDrawFirst();
+                // Drawn last needs the queue split so the sky lands after the
+                // opaque half (which then occludes it) but before the
+                // transparent half (water still shows sky behind it).
+                const bool skyBetween = mSky.isActive() && !mSky.getDrawFirst() && rs.canSplitQueue();
+                // Pipeline can't split (deferred): fall back to drawing first,
+                // which is always correct, just less efficient.
+                const bool skyFallbackFirst = mSky.isActive() && !mSky.getDrawFirst() && !rs.canSplitQueue();
+
+                if (skyFirst || skyFallbackFirst)
+                    mSky.render(rs, view, proj, skyEye, skySunDir, mAmbientColour);
 
                 Frustum frustum = mActiveCamera->getFrustum(aspect);
                 mRenderQueue.clear();
@@ -221,7 +301,7 @@ namespace Aurora
                         // the caller skipped rebuildOctree() after destroy(), which
                         // is a documented misuse, not something to guard against
                         // here.
-                        if (!e.object->isActive() || e.object->isPendingDestroy())
+                        if (!e.object->isActive() || !e.object->isVisible() || e.object->isPendingDestroy())
                             continue;
 
                         // The octree's node-level test is coarse (loose bounds);
@@ -245,7 +325,16 @@ namespace Aurora
                 mRenderQueue.sortTransparent(mActiveCamera->getOwner()->getWorldPosition());
                 if (mSortOpaque)
                     mRenderQueue.sortOpaque();
-                rs.renderQueue(mRenderQueue);
+                if (skyBetween)
+                {
+                    rs.renderQueueOpaque(mRenderQueue);
+                    mSky.render(rs, view, proj, skyEye, skySunDir, mAmbientColour);
+                    rs.renderQueueTransparent(mRenderQueue);
+                }
+                else
+                {
+                    rs.renderQueue(mRenderQueue);
+                }
 
                 for (GameObject *go : mGameObjects)
                     renderBatchesRecursive(go, rs, frustum, drawn, total);
@@ -276,7 +365,7 @@ namespace Aurora
         void Scene::collectAndQueueRecursive(GameObject *go, RenderSystem &rs, const Frustum &frustum,
                                               const std::vector<Light *> &allLights, int &drawn, int &total)
         {
-            if (!go->isActive() || go->isPendingDestroy())
+            if (!go->isActive() || !go->isVisible() || go->isPendingDestroy())
                 return;
 
             // Lights themselves are collected once, up front, in render()
@@ -357,7 +446,13 @@ namespace Aurora
 
                 // A material's first pass having blending enabled is this engine's
                 // convention for "transparent" (see RenderQueue.h).
-                Technique* forwardTechnique = mat->getTechnique(Technique::SCHEME_FORWARD, false);
+                // fallbackToDefault=true: a plain material only ever defines
+                // one, scheme-agnostic technique (SCHEME_DEFAULT) - it
+                // shouldn't have to know or care whether forward or deferred
+                // is active to be visible at all. Only materials that
+                // actually need per-pipeline passes (e.g. a real GBuffer
+                // technique) author a SCHEME_FORWARD one explicitly.
+                Technique* forwardTechnique = mat->getTechnique(Technique::SCHEME_FORWARD, true);
                 if (!forwardTechnique)
                     continue;
                 const std::vector<Pass *> &passes = forwardTechnique->getPasses();

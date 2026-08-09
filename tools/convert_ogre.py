@@ -11,7 +11,7 @@ parser handles both. Skeleton keyframes are stored as the FINAL local pose
 (rest ∘ delta), exactly like OGRE's runtime applyToNode.
 
 Usage:
-    python3 convert_ogre.py mesh.xml skeleton.xml <out_base> [--no-detail-uv]
+    python3 convert_ogre.py mesh.xml <out_base> [--skeleton skeleton.xml] [--no-detail-uv]
 """
 import argparse
 import os
@@ -25,7 +25,7 @@ from mcf import (Writer, MCF_MESH_MAGIC, MCF_SKEL_MAGIC, MCF_ANIM_MAGIC,
                  CHUNK_KEYS,
                  MCFS_POSITION, MCFS_NORMAL, MCFS_TEXCOORD,
                  MCFT_FLOAT2, MCFT_FLOAT3, MCFT_UBYTE4, MCFT_FLOAT4,
-                 MCFK_PBR, MCFTEX_ALBEDO, MCFSURF_SKINNED, TYPE_SIZE)
+                 MCFSURF_SKINNED, TYPE_SIZE)
 import glob
 import re
 
@@ -316,21 +316,15 @@ def combine_bone_weights(assign, vcount):
     return joints, weights
 
 
-def build_mats(names, textures=None):
+def build_mats(names):
     """names: list of material names (one per submesh, index = mat_index).
-    textures: {mat_index: [(MCFTEX_*, uvSet, scale, path), ...]}"""
+    v2.00: name-only slot table - real color/texture data belongs in the
+    sibling "<out_base>.materials.json" (Aurora::Scene::MaterialSerializer),
+    not in the .mcf itself."""
     w = Writer()
     w.u32(len(names))
     for i, name in enumerate(names):
-        w.cstr(name or ("Material_%d" % i))
-        w.u8(MCFK_PBR)
-        for v in (0.65, 0.65, 0.65):
-            w.f32(v)
-        w.f32(0.0); w.f32(1.0); w.f32(0.5); w.f32(32.0)
-        texs = (textures or {}).get(i, [])
-        w.u8(len(texs))
-        for (t, uv, s, p) in texs:
-            w.u8(t); w.u8(uv); w.f32(s); w.cstr(p)
+        w.cstr(name or ("material%d" % i))
     return w.bytes()
 
 
@@ -355,13 +349,14 @@ def build_vdcl(detail_uv):
     return w.bytes(), off
 
 
-def build_surf(sm, shared, mat_index, stride, detail_uv):
+def build_surf(sm, shared, mat_index, stride, detail_uv, has_skeleton):
     src = shared if sm['useshared'] else sm
     vcount = len(src['positions'])
+    skinned = has_skeleton and len(src['assign']) > 0
 
     w = Writer()
     w.u32(mat_index)
-    w.u32(MCFSURF_SKINNED)
+    w.u32(MCFSURF_SKINNED if skinned else 0)
 
     # VBUF (nested)
     vb = Writer()
@@ -393,15 +388,18 @@ def build_surf(sm, shared, mat_index, stride, detail_uv):
     idw.u32(len(flat)); idw.raw(idx_data)
     w.raw(mcf.chunk_bytes(CHUNK_IDXS, idw.bytes()))
 
-    # SKIN
-    joints, weights = combine_bone_weights(src['assign'], vcount)
-    sk = Writer()
-    sk.u32(vcount)
-    for i in range(vcount):
-        sk.u8(joints[i][0]); sk.u8(joints[i][1]); sk.u8(joints[i][2]); sk.u8(joints[i][3])
-        sk.f32(weights[i][0]); sk.f32(weights[i][1])
-        sk.f32(weights[i][2]); sk.f32(weights[i][3])
-    w.raw(mcf.chunk_bytes(CHUNK_SKIN, sk.bytes()))
+    # SKIN (only if this surface actually has bone assignments - a static
+    # mesh converted with no skeleton shouldn't carry an all-zero skin chunk
+    # or claim MCFSURF_SKINNED)
+    if skinned:
+        joints, weights = combine_bone_weights(src['assign'], vcount)
+        sk = Writer()
+        sk.u32(vcount)
+        for i in range(vcount):
+            sk.u8(joints[i][0]); sk.u8(joints[i][1]); sk.u8(joints[i][2]); sk.u8(joints[i][3])
+            sk.f32(weights[i][0]); sk.f32(weights[i][1])
+            sk.f32(weights[i][2]); sk.f32(weights[i][3])
+        w.raw(mcf.chunk_bytes(CHUNK_SKIN, sk.bytes()))
 
     return w.bytes()
 
@@ -410,31 +408,32 @@ def struct_pack_u16(v): return __import__('struct').pack('<H', v & 0xFFFF)
 def struct_pack_u32(v): return __import__('struct').pack('<I', v & 0xFFFFFFFF)
 
 
-def write_mcf(mesh_path, out_base, detail_uv):
+def write_mcf(mesh_path, out_base, detail_uv, has_skeleton):
     print(f"Parsing mesh: {mesh_path}")
     submeshes, shared = parse_mesh(mesh_path)
 
     # Resolve each submesh's material name (already captured by parse_mesh
     # from <submesh material="...">) against every *.material script sitting
-    # next to the mesh, so CHUNK_MATS ships real names + a real albedo
-    # texture path instead of the "Material_N, no textures" placeholder this
-    # used to write - see MeshManager::loadSkeletal's caller-side comment on
-    # why the reader can't fabricate this data itself.
+    # next to the mesh - CHUNK_MATS only ships the names (v2.00), so this is
+    # now purely a printed hint for hand-authoring the sibling
+    # "<out_base>.materials.json" (Aurora::Scene::MaterialSerializer), not
+    # something embedded in the .mcf itself.
     material_files = find_material_files(mesh_path)
     resolved = parse_ogre_materials(material_files)
     mat_names = [sm['material'] for sm in submeshes]
-    mat_textures = {}
-    for i, name in enumerate(mat_names):
-        tex = resolved.get(name)
-        if tex:
-            mat_textures[i] = [(MCFTEX_ALBEDO, 0, 1.0, tex)]
     if material_files:
+        resolved_count = sum(1 for name in mat_names if resolved.get(name))
         print(f"  materials: {len(material_files)} script(s) found, "
-              f"{sum(1 for i in mat_textures)} / {len(mat_names)} submesh material(s) resolved to a texture")
+              f"{resolved_count} / {len(mat_names)} submesh material(s) resolved to a texture "
+              f"(add these to {out_base}.materials.json yourself - MCF no longer carries them)")
+        for name in sorted(set(mat_names)):
+            tex = resolved.get(name)
+            if tex:
+                print(f"    '{name}' -> {tex}")
 
     w = Writer()
     w.header(MCF_MESH_MAGIC)
-    w.chunk(CHUNK_MATS, build_mats(mat_names, mat_textures))
+    w.chunk(CHUNK_MATS, build_mats(mat_names))
     vdcl, stride = build_vdcl(detail_uv)
     w.chunk(CHUNK_VDCL, vdcl)
 
@@ -442,9 +441,10 @@ def write_mcf(mesh_path, out_base, detail_uv):
         src = shared if sm['useshared'] else sm
         print(f"  surface {i}: {len(src['positions'])} verts, "
               f"{len(sm['indices'])} tris, {len(src['assign'])} bone assigns")
-        w.chunk(CHUNK_SURF, build_surf(sm, shared, i, stride, detail_uv))
+        w.chunk(CHUNK_SURF, build_surf(sm, shared, i, stride, detail_uv, has_skeleton))
 
-    w.chunk(CHUNK_SKLI, (os.path.basename(out_base) + '.mcs').encode() + b'\x00')
+    if has_skeleton:
+        w.chunk(CHUNK_SKLI, (os.path.basename(out_base) + '.mcs').encode() + b'\x00')
 
     out = out_base + '.mcf'
     with open(out, 'wb') as f:
@@ -562,16 +562,19 @@ def write_mca(skeleton_path, out_base):
 def main():
     ap = argparse.ArgumentParser(description='OGRE XML -> MCF')
     ap.add_argument('mesh', help='input .mesh.xml')
-    ap.add_argument('skeleton', help='input .skeleton.xml')
     ap.add_argument('out_base', help='output base path (no extension)')
+    ap.add_argument('--skeleton', default=None,
+                    help='input .skeleton.xml (omit for a static, non-skinned mesh)')
     ap.add_argument('--no-detail-uv', action='store_true',
                     help='omit the extra detail UV1 channel')
     args = ap.parse_args()
 
     detail_uv = not args.no_detail_uv
-    write_mcf(args.mesh, args.out_base, detail_uv)
-    write_mcs(args.skeleton, args.out_base)
-    write_mca(args.skeleton, args.out_base)
+    has_skeleton = bool(args.skeleton)
+    write_mcf(args.mesh, args.out_base, detail_uv, has_skeleton)
+    if has_skeleton:
+        write_mcs(args.skeleton, args.out_base)
+        write_mca(args.skeleton, args.out_base)
 
 
 if __name__ == '__main__':

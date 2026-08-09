@@ -46,6 +46,24 @@ public:
                             std::map<std::string, Material*> &outMaterials);
     static bool saveLibrary(const std::map<std::string, Material*> &materials,
                             const std::string &path);
+
+    // Minimal, Ogre-.material-script-shaped library: pure appearance data
+    // (name, diffuse/emissive, metallic/roughness/ao, texture_units) - never
+    // a program, a uniform, or an ambient (see engine.plan). Separate from
+    // loadLibrary()/the techniques-and-passes shape above on purpose - that
+    // one is untouched, still used elsewhere.
+    //
+    // Loading registers every entry in MaterialManager under its own name,
+    // so this is all a shared library like Ogre's Examples.material needs:
+    //     MaterialSerializer::loadSimpleLibrary("materials/examples.materials.json");
+    //     renderer->setMaterial(matMgr.getByName("Examples/Rockwall"));
+    static bool loadSimpleLibrary(const std::string &path);
+
+    // Same, but also hands back the name->Material map. Only callers that
+    // must bind materials to specific slots need this (MeshManager matching a
+    // mesh's submesh material names); everything else wants the form above.
+    static bool loadSimpleLibrary(const std::string &path,
+                                  std::map<std::string, Material*> &outMaterials);
 };
 
 } // namespace Scene

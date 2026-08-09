@@ -1,9 +1,10 @@
 #pragma once
 
 #include "Aurora/Math.h"
-#include <SDL2/SDL.h>
-
+#include  <SDL2/SDL.h> 
  
+
+
 
 // Mouse buttons
 enum MouseButton
@@ -189,6 +190,9 @@ public:
     static void OnKeyDown(const SDL_KeyboardEvent& event);
     static void OnKeyUp(const SDL_KeyboardEvent& event);
     static void OnTextInput(const SDL_TextInputEvent& event);
+    static void OnTouchDown(const SDL_TouchFingerEvent& event);
+    static void OnTouchUp(const SDL_TouchFingerEvent& event);
+    static void OnTouchMove(const SDL_TouchFingerEvent& event);
 
     static bool IsMousePressed(MouseButton button);
     static bool IsMouseDown(MouseButton button);
@@ -227,6 +231,14 @@ public:
     static int GetGamepadButtonPressed();
     static int GetGamepadAxisCount(int gamepad);
     static float GetGamepadAxisMovement(int gamepad, GamepadAxis axis);
+
+    // Multi-touch (SDL_FINGER* events). Positions are normalized [0,1] over
+    // the touch surface (SDL's native coordinate space) - Input has no
+    // window size of its own to convert to pixels, so that's on the caller
+    // (e.g. GetTouchPosition(i) * Vec2(devices.getWidth(), devices.getHeight())).
+    static int GetTouchPointCount();
+    static Vec2 GetTouchPosition(int index);
+    static long long GetTouchPointId(int index);
 
     // Resets all state; call once at startup.
     static void Init();
@@ -270,8 +282,9 @@ private:
     static float gamepadAxisState[MAX_GAMEPADS][MAX_GAMEPAD_AXIS];
     static int lastButtonPressed;
 
-    // Helpers
-    static MouseButton ConvertSDLButton(Uint8 button);
-    static KeyCode ConvertSDLScancode(SDL_Scancode scancode);
-    static GamepadButton ConvertSDLGamepadButton(SDL_GameControllerButton button);
+    // Touch state
+    static constexpr int MAX_TOUCH_POINTS = 8;
+    static Vec2 touchPosition[MAX_TOUCH_POINTS];
+    static SDL_FingerID touchId[MAX_TOUCH_POINTS];
+    static int touchPointCount;
 };

@@ -1,0 +1,59 @@
+{
+  "_comment": [
+    "Shared material library - Ogre's Examples.material equivalent.",
+    "Unlike a <mesh>.materials.json (which MeshManager loads automatically as",
+    "a companion to one mesh), this one is loaded explicitly by a demo and its",
+    "materials are then available anywhere by name:",
+    "",
+    "    MaterialSerializer::loadSimpleLibrary(\"materials/examples.materials.json\", out);",
+    "    renderer->setMaterial(MaterialManager::getSingleton().getByName(\"Examples/Rockwall\"));",
+    "",
+    "Names mirror the Ogre originals so a sample port can reference the same",
+    "string it does. No 'program' and no 'ambient' here - the renderer picks",
+    "the shader and the Scene owns ambient (see engine.plan)."
+  ],
+  "materials": [
+    {
+      "name": "Examples/Rockwall",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/rockwall.tga"
+        }
+      ]
+    },
+    {
+      "name": "Examples/GrassFloor",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/grass_1024.jpg"
+        }
+      ]
+    },
+    {
+      "name": "Examples/White",
+      "diffuse": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Examples/Grey",
+      "diffuse": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    }
+  ]
+}

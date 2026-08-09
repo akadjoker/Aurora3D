@@ -39,7 +39,7 @@ enum SceneBlendFactor
 };
 
 // Depth/stencil compare function - used by Pass::setDepthFunc() and
-// RenderSystem::setStencilFunc(). Same set Ogre's CompareFunction covers.
+ 
 enum CompareFunction
 {
     CMPF_ALWAYS_FAIL = 0,
@@ -79,8 +79,10 @@ struct PassTextureUnit
     Texture* texture;           // current/only frame (null when using animation)
     std::string samplerName;
 
-    // Texture frame animation (mirrors Ogre's setAnimatedTextureName).
-    // When frames is non-empty the engine cycles through them at fps rate.
+ 
+    float scaleX = 1.0f;
+    float scaleY = 1.0f;
+ 
     std::vector<Texture*> frames;
     float fps;                  // frames per second (0 = no animation)
     float elapsed;              // internal accumulator - updated by Material::update()
@@ -155,6 +157,41 @@ public:
 
     void addTextureUnit(unsigned short unit, Texture* texture, const std::string& samplerName);
     const std::vector<PassTextureUnit>& getTextureUnits() const { return mTextureUnits; }
+
+    // UV tiling for an already-added unit (Ogre texture_unit's "scale"). No-op
+    // if 'unit' was never added via addTextureUnit().
+    void setTextureUnitScale(unsigned short unit, float scaleX, float scaleY);
+
+    // Ogre's "anim_texture <basename> <numFrames> <fps>" - a frame-sequence
+    // animated texture (e.g. the Fresnel demo's scrolling caustics). No-op
+    // if 'unit' was never added via addTextureUnit(); PassTextureUnit::update()
+    // (driven by Pass::update()/Material::update(), called once per frame by
+    // MaterialManager::updateAll()) advances it.
+    void setTextureUnitAnimated(unsigned short unit, const std::vector<Texture*>& frames, float fps);
+
+    // Surface appearance data (Ogre pass ambient/diffuse/emissive) - pure
+    // data, no shader/uniform-name knowledge. RenderSystem::applyPass()
+    // uploads these to uAmbient/uDiffuse/uEmissive by fixed name every draw,
+    // the same way it already does for uModel/uView/uProj - a material never
+    // registers them as auto-constants.
+    void setAmbient(const Vec3& c) { mAmbient = c; }
+    const Vec3& getAmbient() const { return mAmbient; }
+    void setDiffuse(const Vec3& c) { mDiffuse = c; }
+    const Vec3& getDiffuse() const { return mDiffuse; }
+    void setEmissive(const Vec3& c) { mEmissive = c; }
+    const Vec3& getEmissive() const { return mEmissive; }
+
+    // PBR surface constants, uploaded by RenderSystem as uMetallic/uRoughness/
+    // uAO. The defaults describe a plain matte, non-metal, unoccluded surface,
+    // which is what a material carrying only ambient/diffuse means - a
+    // zero-initialised roughness would instead read as a perfect mirror and a
+    // zero AO would multiply the ambient term away to black.
+    void setMetallic(float v) { mMetallic = v; }
+    float getMetallic() const { return mMetallic; }
+    void setRoughness(float v) { mRoughness = v; }
+    float getRoughness() const { return mRoughness; }
+    void setAmbientOcclusion(float v) { mAO = v; }
+    float getAmbientOcclusion() const { return mAO; }
 
     // Rebinds an already-added unit to a different texture (e.g. a
     // post-process pass switching its input to the previous stage's output
@@ -236,6 +273,16 @@ private:
 
     GpuProgramParameters mVSParams;
     GpuProgramParameters mFSParams;
+
+    // Ogre pass defaults: ambient/diffuse white, emissive black.
+    Vec3 mAmbient;
+    Vec3 mDiffuse;
+    Vec3 mEmissive;
+    // Matte, non-metal, unoccluded - see the setters above for why these
+    // must not be left zero-initialised.
+    float mMetallic = 0.0f;
+    float mRoughness = 1.0f;
+    float mAO = 1.0f;
 };
 
 class Technique
@@ -339,11 +386,19 @@ public:
     bool getReceiveShadows() const { return getFlag(MF_RECEIVE_SHADOWS); }
     void setReceiveShadows(bool recv) { setFlag(MF_RECEIVE_SHADOWS, recv); }
 
+    // Symbolic shader-kind name (e.g. "default", "grass", "skybox") - never
+    // a file path or uniform name. MaterialManager::createFromProgram()
+    // resolves this to an actual vertex/fragment program pair once, at
+    // creation time, via its program registry. "default" if never set.
+    void setProgram(const std::string& program) { mProgram = program; }
+    const std::string& getProgram() const { return mProgram; }
+
 private:
     std::string mName;
     std::vector<Technique*> mTechniques;
     unsigned int mId;
     uint32_t mFlags;
+    std::string mProgram = "default";
 
     static unsigned int sNextId;
 };
@@ -368,9 +423,56 @@ public:
     void remove(const std::string& name);
     void removeAll();
 
+    // Unlit flat-color material - no shader files/assets needed, the GLSL
+    // is embedded (see Material.cpp, same pattern as Batch.cpp's built-in
+    // shaders). Handy for quick placeholder/debug rendering (e.g. a mesh
+    // with no bound material yet) without a demo hand-rolling its own
+    // GpuProgram/Pass boilerplate.
+    Material* createFlatColor(const std::string& name, const Vec3& color = Vec3(1.0f, 1.0f, 1.0f));
+
+    // Creates a Material with one Pass wired to whatever vertex/fragment
+    // program the given shader-kind ("default", "grass", "skybox", ...)
+    // resolves to (loaded once and shared across every material using that
+    // kind - see registerProgramKind()). The caller sets appearance data on
+    // the returned material's pass (setAmbient/setDiffuse/setEmissive/
+    // addTextureUnit) - this call only wires the shader.
+    // Returns nullptr (logs an error) if 'program' was never registered -
+    // including "default": nothing is registered implicitly, every demo
+    // registers its own kinds (even "default") at startup, so two demos can
+    // point "default" at entirely different shader files.
+    Material* createFromProgram(const std::string& name, const std::string& program);
+
+    // Registers a new shader kind - call this yourself before any material
+    // uses it (createFromProgram()/loadSimpleLibrary() error out on an
+    // unregistered kind, "default" included). e.g.
+    // registerProgramKind("grass", "shaders/grass.vert", "shaders/grass.frag")).
+    void registerProgramKind(const std::string& program, const std::string& vertexFile,
+                             const std::string& fragmentFile);
+
+    // OVERRIDE the standard surface shader. Optional: createSurface() falls
+    // back to assets/shaders/standard.* on its own, so a scene draws with no
+    // setup at all. A material never names a program - it carries surface
+    // data and the renderer decides what draws it (engine.plan, "THE
+    // ARCHITECTURE"). Skinning, shadows, lightmap and unlit are all driven by
+    // uniforms the renderer sets from mesh and scene state, so one program
+    // already covers every combination; override only to change the *look*.
+    void setSurfaceProgram(const std::string& vertexFile, const std::string& fragmentFile);
+    // Creates a material bound to the surface program above. This is what a
+    // material library uses when its entry names no program at all.
+    Material* createSurface(const std::string& name);
+
+    // Advances every loaded material's texture frame animations (see
+    // Pass::setTextureUnitAnimated()). Call once per frame - global, not
+    // per-mesh, since Pass/PassTextureUnit are the shared, deduplicated
+    // objects a JSON material library or createFromProgram() hands out.
+    void updateAll(float dt);
+
 private:
     MaterialManager() {}
     std::unordered_map<std::string, Material*> mMaterials;
+
+    struct ProgramKind { std::string vertexFile, fragmentFile; };
+    std::unordered_map<std::string, ProgramKind> mProgramKinds;
 };
 
 } // namespace Aurora

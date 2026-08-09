@@ -40,7 +40,7 @@
 #include "Aurora/UI/Types.h"
 #include "Aurora/Batch.h"
 #include "Aurora/Platform/Input.h"
-#include "SDLPlatformWindow.h"
+#include "Aurora/Platform/Device.h"
 
 #include <cstdio>
 
@@ -1766,8 +1766,8 @@ void testAlignTextX()
 
 int main()
 {
-    Platform::SDLPlatformWindow window;
-    if (!window.create("GUISmokeTest", 320, 240, false))
+    Platform::Device window;
+    if (!window.create("GUISmokeTest", 320, 240))
     {
         std::printf("GUISmokeTest: failed to create window (needs a real GL context)\n");
         return 1;

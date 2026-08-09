@@ -14,19 +14,20 @@
 #define __Aurora_Platform_WindowRenderTarget_H__
 
 #include "Aurora/RenderTarget.h"
-#include "Aurora/Platform/PlatformWindow.h"
 
 namespace Aurora
 {
 namespace Platform
 {
 
+class Device;
+
 class WindowRenderTarget : public RenderTarget
 {
 public:
-    explicit WindowRenderTarget(PlatformWindow* window);
+    explicit WindowRenderTarget(Device* devices);
 
-    // Call once per frame, after pollEvents() - refreshes mWidth/mHeight only
+    // Call once per frame, after update() - refreshes mWidth/mHeight only
     // if the window actually resized since the last call.
     void update();
 
@@ -34,7 +35,7 @@ public:
     void unbind() override;
 
 private:
-    PlatformWindow* mWindow;
+    Device* mDevice;
 };
 
 } // namespace Platform

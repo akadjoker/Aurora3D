@@ -220,6 +220,7 @@ void RenderSystem::clear(bool colour, bool depth, bool stencil)
 
 void RenderSystem::setViewport(int x, int y, int w, int h)
 {
+    mViewportX = x; mViewportY = y; mViewportW = w; mViewportH = h;
     mStateCache->setGLViewport(x, y, w, h);
 }
 
@@ -281,21 +282,65 @@ void RenderSystem::uploadCameraUniforms()
     // is exactly the right cadence and needs no separate version counter.
     // A shader that doesn't declare any uCsm* uniform pays only the failed
     // getUniformLocation() lookups, same as it already does for uModel.
+    // Fixed unit past the low indices materials use for their own
+    // diffuse/normal/etc. texture units, so the two never collide.
+    const unsigned int kShadowMapTextureUnit = 6;
+
+    // Local light shadow maps. Units are claimed unconditionally for the same
+    // reason as the IBL/CSM samplers: a samplerCube left at unit 0 collides
+    // with the sampler2D there and GL rejects the draw outright.
+    {
+        const unsigned int kPointShadowUnit0 = 11;
+        const unsigned int kPointShadowUnit1 = 12;
+        const unsigned int kSpotShadowUnit0 = 13;
+        const unsigned int kSpotShadowUnit1 = 14;
+        GLint loc;
+        loc = mBoundProgram->getUniformLocation("uPointShadow0");
+        if (loc >= 0) mBoundProgram->setUniform1i(loc, kPointShadowUnit0);
+        loc = mBoundProgram->getUniformLocation("uPointShadow1");
+        if (loc >= 0) mBoundProgram->setUniform1i(loc, kPointShadowUnit1);
+        loc = mBoundProgram->getUniformLocation("uSpotShadow0");
+        if (loc >= 0) mBoundProgram->setUniform1i(loc, kSpotShadowUnit0);
+        loc = mBoundProgram->getUniformLocation("uSpotShadow1");
+        if (loc >= 0) mBoundProgram->setUniform1i(loc, kSpotShadowUnit1);
+        loc = mBoundProgram->getUniformLocation("uLocalShadowBias");
+        if (loc >= 0) mBoundProgram->setUniform1f(loc, mLocalShadowBias);
+
+        for (int i = 0; i < 2; ++i)
+        {
+            if (mPointShadowMaps[i]) mPointShadowMaps[i]->bind(kPointShadowUnit0 + i);
+            if (mSpotShadowMaps[i]) mSpotShadowMaps[i]->bind(kSpotShadowUnit0 + i);
+            GLint matLoc = mBoundProgram->getUniformLocation("uSpotShadowMat[" + std::to_string(i) + "]");
+            if (matLoc >= 0) mBoundProgram->setUniformMat4(matLoc, mSpotShadowMat[i].x);
+        }
+    }
+
+    // Claim the unit even with no shadow map bound. uCsmShadowMap is a
+    // sampler2DArray; left at its default unit 0 it collides with the
+    // sampler2D that normally lives there, and GL rejects two sampler TYPES
+    // on one unit with GL_INVALID_OPERATION at draw time. Any material whose
+    // shader merely includes shadow_csm.glsl would fail to draw with shadows
+    // off - which is precisely the case the include is designed to support.
+    {
+        GLint texLoc = mBoundProgram->getUniformLocation("uCsmShadowMap");
+        if (texLoc >= 0) mBoundProgram->setUniform1i(texLoc, static_cast<int>(kShadowMapTextureUnit));
+
+        // And write the cascade count EVERY draw, zero when there's no map.
+        // A uniform keeps its value inside the program object until something
+        // overwrites it, so leaving this unset doesn't mean "0" - it means
+        // "whatever the last frame that had shadows put there". Turning
+        // shadows off would then appear to do nothing, because the shader
+        // kept sampling a stale cascade count.
+        GLint numLoc = mBoundProgram->getUniformLocation("uCsmNumCascades");
+        if (numLoc >= 0)
+            mBoundProgram->setUniform1i(numLoc, (mShadowMap && mShadowMap->getShadowMapArray())
+                                                    ? mShadowMap->getNumCascades() : 0);
+    }
+
     if (mShadowMap && mShadowMap->getShadowMapArray())
     {
-        // Fixed unit past the low indices materials use for their own
-        // diffuse/normal/etc. texture units, so the two never collide.
-        const unsigned int kShadowMapTextureUnit = 6;
-
-        GLint texLoc = mBoundProgram->getUniformLocation("uCsmShadowMap");
-        if (texLoc >= 0)
-        {
-            mShadowMap->getShadowMapArray()->bind(kShadowMapTextureUnit);
-            mBoundProgram->setUniform1i(texLoc, static_cast<int>(kShadowMapTextureUnit));
-        }
-
-        GLint numLoc = mBoundProgram->getUniformLocation("uCsmNumCascades");
-        if (numLoc >= 0) mBoundProgram->setUniform1i(numLoc, mShadowMap->getNumCascades());
+        mShadowMap->getShadowMapArray()->bind(kShadowMapTextureUnit);
+        // (uCsmNumCascades is written unconditionally above, so it can reach 0.)
 
         GLint blendLoc = mBoundProgram->getUniformLocation("uCsmBlendBand");
         if (blendLoc >= 0) mBoundProgram->setUniform1f(blendLoc, mShadowMap->getBlendBandFraction());
@@ -332,6 +377,7 @@ void RenderSystem::uploadCameraUniforms()
 
 void RenderSystem::setRenderTarget(RenderTarget* target)
 {
+    mCurrentTarget = target;
     if (target)
     {
         target->bind();
@@ -378,11 +424,14 @@ void RenderSystem::applyPass(Pass* pass)
 
     // Bind textures and set sampler uniforms
     bool haveColorTex = false;
+    bool haveLightmapTex = false;
+    bool haveCausticTex = false;
     bool haveNormalTex = false;
     bool haveSpecularTex = false;
     bool haveMetallicRoughnessTex = false;
     bool haveAOTex = false;
     bool haveEmissiveTex = false;
+    float colorTexScaleX = 1.0f, colorTexScaleY = 1.0f;
     for (const auto& tu : pass->getTextureUnits())
     {
         Texture* tex = tu.activeTexture();
@@ -390,7 +439,14 @@ void RenderSystem::applyPass(Pass* pass)
         {
             mStateCache->bindGLTexture(tex->getType(), tu.unit, tex->getHandle());
             mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation(tu.samplerName), tu.unit);
-            if (tu.samplerName == "uColorTex") haveColorTex = true;
+            if (tu.samplerName == "uColorTex")
+            {
+                haveColorTex = true;
+                colorTexScaleX = tu.scaleX;
+                colorTexScaleY = tu.scaleY;
+            }
+            else if (tu.samplerName == "uLightmapTex") haveLightmapTex = true;
+            else if (tu.samplerName == "uCausticTex") haveCausticTex = true;
             else if (tu.samplerName == "uNormalTex") haveNormalTex = true;
             else if (tu.samplerName == "uSpecularTex") haveSpecularTex = true;
             else if (tu.samplerName == "uMetallicRoughnessTex") haveMetallicRoughnessTex = true;
@@ -399,41 +455,102 @@ void RenderSystem::applyPass(Pass* pass)
         }
     }
 
+    // Material surface data (Ogre pass ambient/diffuse/emissive) + texture
+    // tiling - fixed-name contract, same as uModel/uView/uProj: a material
+    // never registers these, RenderSystem just uploads them if the bound
+    // shader happens to declare them.
+    // NOTE: uAmbient is deliberately NOT uploaded from the Pass. Ambient
+    // light belongs to the scene (Scene::getAmbientColour -> setAmbientColour
+    // below), not to each material - one surface can't have its own ambient
+    // sky. A Pass::getAmbient() write used to sit here and was silently
+    // overwritten by the scene value a few dozen lines down every single
+    // draw, which made the material's "ambient" field look like it worked
+    // sometimes. Materials keep parsing the field (see material.plan) but it
+    // does not feed uAmbient.
+    GLint diffuseLoc = mBoundProgram->getUniformLocation("uDiffuse");
+    if (diffuseLoc >= 0)
+    {
+        const Vec3& d = pass->getDiffuse();
+        mBoundProgram->setUniform3f(diffuseLoc, d.x, d.y, d.z);
+    }
+    GLint emissiveLoc = mBoundProgram->getUniformLocation("uEmissive");
+    if (emissiveLoc >= 0)
+    {
+        const Vec3& e = pass->getEmissive();
+        mBoundProgram->setUniform3f(emissiveLoc, e.x, e.y, e.z);
+    }
+    GLint metallicLoc = mBoundProgram->getUniformLocation("uMetallic");
+    if (metallicLoc >= 0) mBoundProgram->setUniform1f(metallicLoc, pass->getMetallic());
+    GLint roughnessLoc = mBoundProgram->getUniformLocation("uRoughness");
+    if (roughnessLoc >= 0) mBoundProgram->setUniform1f(roughnessLoc, pass->getRoughness());
+    GLint aoLoc = mBoundProgram->getUniformLocation("uAO");
+    if (aoLoc >= 0) mBoundProgram->setUniform1f(aoLoc, pass->getAmbientOcclusion());
+
+    GLint texScaleLoc = mBoundProgram->getUniformLocation("uTexScale");
+    if (texScaleLoc >= 0) mBoundProgram->setUniform2f(texScaleLoc, colorTexScaleX, colorTexScaleY);
+
+    GLint unlitLoc = mBoundProgram->getUniformLocation("uUnlit");
+    if (unlitLoc >= 0) mBoundProgram->setUniform1i(unlitLoc, mUnlit ? 1 : 0);
+
+    GLint clipPlaneLoc = mBoundProgram->getUniformLocation("uClipPlane");
+    if (clipPlaneLoc >= 0)
+        mBoundProgram->setUniform4f(clipPlaneLoc, mClipPlane.x, mClipPlane.y, mClipPlane.z, mClipPlane.w);
+
     // Material texture-presence flags are inferred from sampler bindings.
     // This keeps Forward and G-buffer techniques on the same contract and
     // avoids stale per-material booleans when tools swap maps at runtime.
     GLint useColorLoc = mBoundProgram->getUniformLocation("uUseColorTex");
-    if (useColorLoc >= 0) mBoundProgram->setUniform1f(useColorLoc, haveColorTex ? 1.0f : 0.0f);
+    if (useColorLoc >= 0) mBoundProgram->setUniform1i(useColorLoc, haveColorTex ? 1 : 0);
+    GLint useCausticLoc = mBoundProgram->getUniformLocation("uUseCausticTex");
+    if (useCausticLoc >= 0) mBoundProgram->setUniform1i(useCausticLoc, haveCausticTex ? 1 : 0);
+    GLint useLightmapLoc = mBoundProgram->getUniformLocation("uUseLightmapTex");
+    if (useLightmapLoc >= 0) mBoundProgram->setUniform1i(useLightmapLoc, haveLightmapTex ? 1 : 0);
     GLint useNormalLoc = mBoundProgram->getUniformLocation("uUseNormalTex");
-    if (useNormalLoc >= 0) mBoundProgram->setUniform1f(useNormalLoc, haveNormalTex ? 1.0f : 0.0f);
+    if (useNormalLoc >= 0) mBoundProgram->setUniform1i(useNormalLoc, haveNormalTex ? 1 : 0);
     GLint useSpecLoc = mBoundProgram->getUniformLocation("uUseSpecularTex");
-    if (useSpecLoc >= 0) mBoundProgram->setUniform1f(useSpecLoc, haveSpecularTex ? 1.0f : 0.0f);
+    if (useSpecLoc >= 0) mBoundProgram->setUniform1i(useSpecLoc, haveSpecularTex ? 1 : 0);
     GLint useMRLoc = mBoundProgram->getUniformLocation("uUseMetallicRoughnessTex");
-    if (useMRLoc >= 0) mBoundProgram->setUniform1f(useMRLoc, haveMetallicRoughnessTex ? 1.0f : 0.0f);
+    if (useMRLoc >= 0) mBoundProgram->setUniform1i(useMRLoc, haveMetallicRoughnessTex ? 1 : 0);
     GLint useAOLoc = mBoundProgram->getUniformLocation("uUseAOTex");
-    if (useAOLoc >= 0) mBoundProgram->setUniform1f(useAOLoc, haveAOTex ? 1.0f : 0.0f);
+    if (useAOLoc >= 0) mBoundProgram->setUniform1i(useAOLoc, haveAOTex ? 1 : 0);
     GLint useEmissiveLoc = mBoundProgram->getUniformLocation("uUseEmissiveTex");
-    if (useEmissiveLoc >= 0) mBoundProgram->setUniform1f(useEmissiveLoc, haveEmissiveTex ? 1.0f : 0.0f);
+    if (useEmissiveLoc >= 0) mBoundProgram->setUniform1i(useEmissiveLoc, haveEmissiveTex ? 1 : 0);
 
     GLint useIBLLoc = mBoundProgram->getUniformLocation("uUseIBL");
     bool haveIBL = mIBL && mIBL->isReady();
-    if (useIBLLoc >= 0) mBoundProgram->setUniform1f(useIBLLoc, haveIBL ? 1.0f : 0.0f);
-    if (haveIBL)
+    if (useIBLLoc >= 0) mBoundProgram->setUniform1i(useIBLLoc, haveIBL ? 1 : 0);
+    // The sampler UNITS are assigned unconditionally, even with IBL off. A
+    // sampler left at its default unit 0 collides with the sampler2D that
+    // normally lives there, and GL rejects two different sampler TYPES on one
+    // unit with GL_INVALID_OPERATION at draw time - so a shader merely
+    // *declaring* unused cube samplers (any material including
+    // ibl_lighting.glsl) would fail to draw. Sampling an unbound unit is
+    // well-defined and simply reads black, which is what uUseIBL=false wants
+    // anyway.
     {
         const unsigned int irradianceUnit = 7;
         const unsigned int prefilteredUnit = 8;
         const unsigned int brdfUnit = 9;
         const unsigned int environmentUnit = 10;
-        mIBL->getIrradianceMap()->bind(irradianceUnit);
-        mIBL->getPrefilteredMap()->bind(prefilteredUnit);
-        mIBL->getBRDFLUT()->bind(brdfUnit);
-        mIBL->getEnvironmentMap()->bind(environmentUnit);
-        mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation("uIrradianceMap"), irradianceUnit);
-        mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation("uPrefilteredMap"), prefilteredUnit);
-        mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation("uBRDFLUT"), brdfUnit);
-        mBoundProgram->setUniform1i(mBoundProgram->getUniformLocation("uEnvironmentMap"), environmentUnit);
-        mBoundProgram->setUniform1f(mBoundProgram->getUniformLocation("uMaxReflectionLod"), mIBL->getMaxReflectionLod());
-        mBoundProgram->setUniform1f(mBoundProgram->getUniformLocation("uIBLIntensity"), mIBLIntensity);
+        GLint loc;
+        loc = mBoundProgram->getUniformLocation("uIrradianceMap");
+        if (loc >= 0) mBoundProgram->setUniform1i(loc, irradianceUnit);
+        loc = mBoundProgram->getUniformLocation("uPrefilteredMap");
+        if (loc >= 0) mBoundProgram->setUniform1i(loc, prefilteredUnit);
+        loc = mBoundProgram->getUniformLocation("uBRDFLUT");
+        if (loc >= 0) mBoundProgram->setUniform1i(loc, brdfUnit);
+        loc = mBoundProgram->getUniformLocation("uEnvironmentMap");
+        if (loc >= 0) mBoundProgram->setUniform1i(loc, environmentUnit);
+
+        if (haveIBL)
+        {
+            mIBL->getIrradianceMap()->bind(irradianceUnit);
+            mIBL->getPrefilteredMap()->bind(prefilteredUnit);
+            mIBL->getBRDFLUT()->bind(brdfUnit);
+            mIBL->getEnvironmentMap()->bind(environmentUnit);
+            mBoundProgram->setUniform1f(mBoundProgram->getUniformLocation("uMaxReflectionLod"), mIBL->getMaxReflectionLod());
+            mBoundProgram->setUniform1f(mBoundProgram->getUniformLocation("uIBLIntensity"), mIBLIntensity);
+        }
     }
 
     // Apply material-level parameters (uLightDir, uTime, etc.)
@@ -499,6 +616,12 @@ void RenderSystem::applyPass(Pass* pass)
             float outerCos = std::cos(degToRad(l->getSpotlightOuterAngle()));
             mBoundProgram->setUniform2f(spotLoc, innerCos, outerCos);
         }
+        // Which local shadow map (if any) this light was given this frame -
+        // see SceneShadows and shaders/shadow_local.glsl. Written for every
+        // light, including -1, so a stale slot from a previous frame can
+        // never leak in (the same trap uCsmNumCascades fell into).
+        GLint slotLoc = mBoundProgram->getUniformLocation("uLightShadowSlot" + idx);
+        if (slotLoc >= 0) mBoundProgram->setUniform1f(slotLoc, static_cast<float>(l->getShadowSlot()));
     }
     src.lightCount = lightCount;
 
@@ -556,15 +679,15 @@ void RenderSystem::applyPass(Pass* pass)
     {
         GLint boneLoc = mBoundProgram->getUniformLocation("uBoneMatrices[0]");
         if (boneLoc >= 0) mBoundProgram->setUniformMat4Array(boneLoc, mBoneCount, mBonePalette);
-        if (useSkinLoc >= 0) mBoundProgram->setUniform1f(useSkinLoc, 1.0f);
+        if (useSkinLoc >= 0) mBoundProgram->setUniform1i(useSkinLoc, 1);
     }
     else if (useSkinLoc >= 0)
     {
-        mBoundProgram->setUniform1f(useSkinLoc, 0.0f);
+        mBoundProgram->setUniform1i(useSkinLoc, 0);
     }
 }
 
-void RenderSystem::renderFullscreenPass(Pass* pass)
+void RenderSystem::renderFullscreenPass(Pass* pass, bool respectPassDepthState)
 {
     applyPass(pass);
     if (!pass || !mBoundProgram) return;
@@ -574,8 +697,13 @@ void RenderSystem::renderFullscreenPass(Pass* pass)
     // using main-camera view depth, then samples the sun shadow map.
     uploadCameraUniforms();
 
-    mStateCache->setDepthTest(false);
-    mStateCache->setDepthMask(false);
+    // applyPass() already set the Pass's own depth state; only override it
+    // when the caller wants the usual "covers everything" behaviour.
+    if (!respectPassDepthState)
+    {
+        mStateCache->setDepthTest(false);
+        mStateCache->setDepthMask(false);
+    }
     mStateCache->setCullFace(false);
 
     // No vertex buffer bound: the shader synthesises the triangle from
@@ -670,6 +798,21 @@ void RenderSystem::setRenderPipeline(RenderPipeline* pipeline)
 void RenderSystem::renderQueue(RenderQueue& queue)
 {
     if (mPipeline) mPipeline->render(*this, queue);
+}
+
+bool RenderSystem::canSplitQueue() const
+{
+    return mPipeline && mPipeline->canSplit();
+}
+
+void RenderSystem::renderQueueOpaque(RenderQueue& queue)
+{
+    if (mPipeline) mPipeline->renderOpaque(*this, queue);
+}
+
+void RenderSystem::renderQueueTransparent(RenderQueue& queue)
+{
+    if (mPipeline) mPipeline->renderTransparent(*this, queue);
 }
 
 void RenderSystem::renderSubMesh(SubMesh* subMesh, Material* material)

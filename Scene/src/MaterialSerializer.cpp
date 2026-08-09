@@ -16,8 +16,7 @@ namespace Scene
 namespace
 {
 
-// --- string <-> enum tables. One pair of functions per enum, all in this
-// one file, instead of spreading string parsing across Material.h/Pass. ---
+ 
 
 CullMode cullModeFromString(const std::string& s)
 {
@@ -158,12 +157,7 @@ const char* techniqueSchemeToString(Technique::Scheme scheme)
         default: return "default";
     }
 }
-
-// Reads {"name": "...", "file": "..."} and makes sure GpuProgramManager has
-// that program (loading it from 'file' if this is the first material to
-// reference it - createProgramFromFile() itself dedupes by name). Returns
-// the program name to hand to Pass::setVertexProgram()/setFragmentProgram(),
-// or an empty string on failure.
+ 
 std::string resolveProgram(const Json& in, GpuProgram::Type type)
 {
     std::string name = in.value("name", std::string());
@@ -659,6 +653,135 @@ bool MaterialSerializer::loadLibrary(const std::string& path,
         Material* material = loadMaterialDefinition(entry["material"], path);
         if (!material) return false;
         loaded[slot] = material;
+    }
+    if (loaded.empty()) return false;
+    outMaterials.swap(loaded);
+    return true;
+}
+
+bool MaterialSerializer::loadSimpleLibrary(const std::string& path)
+{
+    // The materials register themselves in MaterialManager by name; the map
+    // is only of interest to callers doing slot matching.
+    std::map<std::string, Material*> ignored;
+    return loadSimpleLibrary(path, ignored);
+}
+
+bool MaterialSerializer::loadSimpleLibrary(const std::string& path, std::map<std::string, Material*>& outMaterials)
+{
+    const std::string text = FileSystem::getSingleton().readText(path);
+    if (text.empty()) return false;
+    Json root;
+    try { root = Json::parse(text); }
+    catch (const std::exception& e)
+    {
+        Log::error("MaterialSerializer: failed to parse '%s': %s", path.c_str(), e.what());
+        return false;
+    }
+    if (!root.contains("materials") || !root["materials"].is_array())
+    {
+        Log::error("MaterialSerializer: '%s' has no 'materials' array", path.c_str());
+        return false;
+    }
+
+    auto readVec3 = [](const Json& arr, const Vec3& fallback) -> Vec3
+    {
+        if (!arr.is_array() || arr.size() != 3) return fallback;
+        return Vec3(arr[0].get<float>(), arr[1].get<float>(), arr[2].get<float>());
+    };
+
+    std::map<std::string, Material*> loaded;
+    for (const auto& entry : root["materials"])
+    {
+        const std::string name = entry.value("name", std::string());
+        if (name.empty())
+        {
+            Log::error("MaterialSerializer: material in '%s' has no 'name'", path.c_str());
+            return false;
+        }
+        // No "program" here on purpose: a material describes a surface, it
+        // does not choose a shader (see engine.plan, "THE ARCHITECTURE").
+        // The renderer's standard surface program draws it, adapting to
+        // skinning/shadows/lightmap/unlit from mesh capabilities and scene
+        // context. A stale "program" key in an old file is ignored with a
+        // warning rather than silently honoured.
+        if (entry.contains("program"))
+            Log::warning("MaterialSerializer: material '%s' in '%s' still has a 'program' key - "
+                         "ignored; the renderer chooses the shader now", name.c_str(), path.c_str());
+
+        Material* material = MaterialManager::getSingleton().createSurface(name);
+        if (!material)
+            return false;
+
+        Technique* technique = material->getTechnique();
+        Pass* pass = (technique && !technique->getPasses().empty()) ? technique->getPasses().front() : nullptr;
+        if (!pass)
+        {
+            Log::error("MaterialSerializer: material '%s' in '%s' got no pass from its program", name.c_str(), path.c_str());
+            MaterialManager::getSingleton().remove(name);
+            return false;
+        }
+
+        // No "ambient": ambient light belongs to the Scene and is the same for
+        // every surface (Scene::setAmbientColour -> uAmbient). A per-material
+        // ambient was already dead - RenderSystem overwrote it with the scene
+        // value on every draw.
+        if (entry.contains("ambient"))
+            Log::warning("MaterialSerializer: material '%s' in '%s' still has an 'ambient' key - "
+                         "ignored; ambient is the Scene's", name.c_str(), path.c_str());
+        if (entry.contains("diffuse")) pass->setDiffuse(readVec3(entry["diffuse"], pass->getDiffuse()));
+        if (entry.contains("emissive")) pass->setEmissive(readVec3(entry["emissive"], pass->getEmissive()));
+        // PBR constants - optional; Pass's defaults already describe a matte
+        // non-metal surface, which is what an ambient/diffuse-only material means.
+        if (entry.contains("metallic")) pass->setMetallic(entry["metallic"].get<float>());
+        if (entry.contains("roughness")) pass->setRoughness(entry["roughness"].get<float>());
+        if (entry.contains("ao")) pass->setAmbientOcclusion(entry["ao"].get<float>());
+
+        if (entry.contains("texture_units") && entry["texture_units"].is_array())
+        {
+            unsigned short unit = 0;
+            for (const auto& tuj : entry["texture_units"])
+            {
+                const std::string file = tuj.value("texture", std::string());
+                if (file.empty())
+                {
+                    Log::error("MaterialSerializer: texture_unit in material '%s' has no 'texture'", name.c_str());
+                    continue;
+                }
+                Texture* tex = TextureManager::getSingleton().getByName(file);
+                if (!tex)
+                {
+                    tex = TextureManager::getSingleton().createManual(file);
+                    if (!tex->loadFromFile(file))
+                    {
+                        Log::error("MaterialSerializer: failed to load texture '%s' (material '%s')", file.c_str(), name.c_str());
+                        ++unit;
+                        continue;
+                    }
+                }
+                if (tuj.contains("address_mode"))
+                {
+                    const std::string am = tuj.value("address_mode", std::string("wrap"));
+                    tex->setAddressMode(am == "mirror" ? TAM_MIRROR : am == "clamp" ? TAM_CLAMP : TAM_WRAP);
+                }
+                // Fixed sampler names, chosen by which UV set the unit uses -
+                // Ogre's own "tex_coord_set" vocabulary, so the material still
+                // never names a uniform. UV0 is the base colour layer; UV1 is
+                // a baked lightmap with its own unwrap (see RomanBath.material,
+                // where every surface pairs a tiling texture with a lightmap).
+                const int coordSet = tuj.value("tex_coord_set", 0);
+                const char* samplerName = (coordSet == 1) ? "uLightmapTex" : "uColorTex";
+                if (coordSet != 0 && coordSet != 1)
+                    Log::error("MaterialSerializer: material '%s' uses tex_coord_set %d - only 0 and 1 are mapped, treating as 0",
+                               name.c_str(), coordSet);
+                pass->addTextureUnit(unit, tex, samplerName);
+                if (tuj.contains("scale") && tuj["scale"].is_array() && tuj["scale"].size() == 2)
+                    pass->setTextureUnitScale(unit, tuj["scale"][0].get<float>(), tuj["scale"][1].get<float>());
+                ++unit;
+            }
+        }
+
+        loaded[name] = material;
     }
     if (loaded.empty()) return false;
     outMaterials.swap(loaded);

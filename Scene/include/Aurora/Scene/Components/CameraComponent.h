@@ -35,8 +35,21 @@ namespace Aurora
             float getFarClip() const { return mFar; }
 
             // Both require the component to be attached (a valid getOwner()).
+            // getViewMatrix() reflects the whole scene across mReflectPlane
+            // first when isReflected() - see enableReflection().
             Mat4 getViewMatrix() const;
             Mat4 getProjectionMatrix(float aspect) const;
+
+            // Planar mirror camera for a horizontal water/mirror surface at
+            // world Y = planeHeight: reflects the whole scene across that
+            // plane without moving the camera's own transform. A water
+            // reflection pass calls this, renders normally through
+            // Scene::render(), then disableReflection()s afterward - the
+            // mirroring lives entirely in getViewMatrix()'s matrix math, not
+            // in per-demo eye/forward/up flipping.
+            void enableReflection(float planeHeight) { mReflect = true; mReflectHeight = planeHeight; }
+            void disableReflection() { mReflect = false; }
+            bool isReflected() const { return mReflect; }
 
             // Rebuilt fresh each call (cheap - 6 planes from a 4x4 multiply),
             // not cached, since the owner's transform can change every frame.
@@ -49,6 +62,8 @@ namespace Aurora
             float mOrthoHeight = 10.0f;
             float mNear = 0.1f;
             float mFar = 1000.0f;
+            bool mReflect = false;
+            float mReflectHeight = 0.0f;
         };
 
     }

@@ -69,6 +69,7 @@ set(RENDER_SOURCES
     ${RENDER_DIR}/src/Mesh.cpp
     ${RENDER_DIR}/src/GpuProgram.cpp
     ${RENDER_DIR}/src/Texture.cpp
+    ${RENDER_DIR}/src/Sky.cpp
     ${RENDER_DIR}/src/HardwareOcclusionQuery.cpp
     ${RENDER_DIR}/src/GLStateCacheManager.cpp
     ${RENDER_DIR}/src/DepthBuffer.cpp
@@ -109,28 +110,27 @@ target_link_libraries(MaterialSmokeTest Aurora)
 
 # Aurora Platform library - the only place in the project that includes SDL2.
 add_library(AuroraPlatform STATIC
-    ${PLATFORM_DIR}/src/SDL/SDLPlatformWindow.cpp
-    ${PLATFORM_DIR}/src/SDL/Input.cpp
-    ${PLATFORM_DIR}/src/SDL/SDLFileSystem.cpp
-    ${PLATFORM_DIR}/src/SDL/SDLClipboardProvider.cpp
-    ${PLATFORM_DIR}/src/SDL/Timer.cpp
+    ${PLATFORM_DIR}/src/Device.cpp
+    ${PLATFORM_DIR}/src/Input.cpp
+    ${PLATFORM_DIR}/src/SDLFileSystem.cpp
+    ${PLATFORM_DIR}/src/Timer.cpp
     ${PLATFORM_DIR}/src/WindowRenderTarget.cpp
-    ${PLATFORM_DIR}/src/GuiInputBridge.cpp
 )
 
 target_include_directories(AuroraPlatform PUBLIC
     ${PLATFORM_INCLUDE_DIR}
 )
-# SDLClipboardProvider implements Aurora::UI::ClipboardProvider (header-only
-# interface) — no link dependency on AuroraUI needed, just the include path.
-target_include_directories(AuroraPlatform PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/GUI/include)
 
 target_link_libraries(AuroraPlatform
     Aurora
     ${SDL2_LIBRARIES}
     ${OPENGL_LIBRARIES}
 )
-target_include_directories(AuroraPlatform PRIVATE ${SDL2_INCLUDE_DIRS})
+# PUBLIC: Platform/include/Aurora/Platform/Input.h itself includes
+# <SDL2/SDL.h>, so anything linking AuroraPlatform (AuroraUI, AuroraScene,
+# every demo) needs SDL2 on its include path too, not just AuroraPlatform's
+# own .cpp files.
+target_include_directories(AuroraPlatform PUBLIC ${SDL2_INCLUDE_DIRS})
 
 # AuroraUI library - immediate-mode GUI, renders via BatchRenderer.
 set(UI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/GUI)
@@ -183,7 +183,7 @@ set(UI_SOURCES
 
 add_library(AuroraUI STATIC ${UI_SOURCES})
 target_include_directories(AuroraUI PUBLIC ${UI_INCLUDE_DIR})
-target_link_libraries(AuroraUI Aurora)
+target_link_libraries(AuroraUI Aurora AuroraPlatform)
 
 # AuroraScene - GameObject/Component graph, camera, mesh loading. Also pulls
 # in AuroraPlatform's Input (FreeFlyComponent/OrbitComponent poll it directly
@@ -217,6 +217,7 @@ add_library(AuroraScene STATIC
     ${SCENE_DIR}/src/Lighting/LightCuller.cpp
     ${SCENE_DIR}/src/Primitives/MeshPrimitives.cpp
     ${SCENE_DIR}/src/Scene.cpp
+    ${SCENE_DIR}/src/SceneShadows.cpp
     ${SCENE_DIR}/src/SceneOctree.cpp
     ${SCENE_DIR}/src/SceneSerializer.cpp
     ${SCENE_DIR}/src/MaterialSerializer.cpp
@@ -251,16 +252,6 @@ add_executable(SceneSmokeTest
 )
 target_link_libraries(SceneSmokeTest ${AURORA_SCENE_WHOLE_ARCHIVE} Aurora)
 
-set(DEMO_COMMON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/Common)
-add_library(AuroraDemoCommon STATIC
-    ${DEMO_COMMON_DIR}/src/CameraMan.cpp
-    ${DEMO_COMMON_DIR}/src/Camera.cpp
-)
-target_include_directories(AuroraDemoCommon PUBLIC
-    ${DEMO_COMMON_DIR}/include
-)
-target_link_libraries(AuroraDemoCommon Aurora AuroraPlatform)
-
 # Optional: install engine
 if(AURORA_INSTALL)
     install(TARGETS Aurora ARCHIVE DESTINATION lib)
@@ -276,75 +267,68 @@ endif()
 add_executable(GUISmokeTest
     ${UI_DIR}/tests/gui_smoke_test.cpp
 )
-target_include_directories(GUISmokeTest PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
-)
 target_link_libraries(GUISmokeTest Aurora AuroraPlatform AuroraUI)
 
 # RenderPipelineDemo - one scene, one material asset, two strict techniques.
 # Press T to switch between Forward and Deferred/G-buffer rendering.
+# Rebuilt on Aurora::Platform::Device + Scene (CameraComponent/
+# FreeFlyComponent, like RenderShadowDemo) instead of the old Demos/Common
+# Camera/CameraMan classes.
 set(RENDER_PIPELINE_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/RenderPipelineDemo)
 add_executable(RenderPipelineDemo
     ${RENDER_PIPELINE_DEMO_DIR}/src/main.cpp
 )
 target_include_directories(RenderPipelineDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
+    ${SCENE_DIR}/src
 )
 target_compile_definitions(RenderPipelineDemo PRIVATE
-    AURORA_RENDER_DEMO_ASSET_DIR="${RENDER_PIPELINE_DEMO_DIR}"
     AURORA_ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
 )
-target_link_libraries(RenderPipelineDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
+target_link_libraries(RenderPipelineDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
 
-# PBRSceneDemo - real OBJ/MTL stress scene (Sponza), with the same material
-# queue switchable between Forward and Deferred using T.
-set(PBR_SCENE_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/PBRSceneDemo)
-add_executable(PBRSceneDemo
-    ${PBR_SCENE_DEMO_DIR}/src/main.cpp
+# FresnelDemo - planar water reflection/refraction (modeled after the real
+# Ogre SDK Fresnel sample), on the same Device/Scene stack as RenderPipelineDemo.
+set(FRESNEL_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/FresnelDemo)
+add_executable(FresnelDemo
+    ${FRESNEL_DEMO_DIR}/src/main.cpp
 )
-target_include_directories(PBRSceneDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
+target_include_directories(FresnelDemo PRIVATE
     ${SCENE_DIR}/src
 )
-target_compile_definitions(PBRSceneDemo PRIVATE
-    AURORA_PBR_SCENE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
-    AURORA_PIPELINE_SHADER_DIR="${RENDER_PIPELINE_DEMO_DIR}/shaders"
+target_compile_definitions(FresnelDemo PRIVATE
+    AURORA_ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
 )
-target_link_libraries(PBRSceneDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
+target_link_libraries(FresnelDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
 
-# RenderShadowDemo - the same ground/box stress scene through Scene's
-# existing CSM path: four cascades for the sun plus six moving point lights.
-set(RENDER_SHADOW_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/RenderShadowDemo)
-add_executable(RenderShadowDemo
-    ${RENDER_SHADOW_DEMO_DIR}/src/main.cpp
+# OceanDemo - the Ogre SDK Ocean sample: GPU-Gems sine-wave water with a
+# cube-map reflection (no RTT), plus a skybox from the same cube.
+set(OCEAN_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/OceanDemo)
+add_executable(OceanDemo
+    ${OCEAN_DEMO_DIR}/src/main.cpp
 )
-target_include_directories(RenderShadowDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
+target_include_directories(OceanDemo PRIVATE
     ${SCENE_DIR}/src
 )
-target_compile_definitions(RenderShadowDemo PRIVATE
-    AURORA_SHADOW_DEMO_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+target_compile_definitions(OceanDemo PRIVATE
+    AURORA_ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
 )
-target_link_libraries(RenderShadowDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
+target_link_libraries(OceanDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
 
-# DeferredShadowDemo - validates that the directional deferred-light pass
-# samples the same Scene-owned CSM as Forward while local point lights remain
-# independent, unshadowed effect lights.
-set(DEFERRED_SHADOW_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/DeferredShadowDemo)
-add_executable(DeferredShadowDemo
-    ${DEFERRED_SHADOW_DEMO_DIR}/src/main.cpp
+# CharacterDemo - Sinbad (skinned + animated) from MCF v2.00, materials
+# resolved from the sibling sinbad.materials.json. Test bed for skeleton +
+# shadows.
+set(CHARACTER_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/CharacterDemo)
+add_executable(CharacterDemo
+    ${CHARACTER_DEMO_DIR}/src/main.cpp
 )
-target_include_directories(DeferredShadowDemo PRIVATE
-    ${PLATFORM_DIR}/src/SDL
-    ${SDL2_INCLUDE_DIRS}
+target_include_directories(CharacterDemo PRIVATE
     ${SCENE_DIR}/src
 )
-target_compile_definitions(DeferredShadowDemo PRIVATE
-    AURORA_SHADOW_DEMO_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
-    AURORA_PIPELINE_SHADER_DIR="${RENDER_PIPELINE_DEMO_DIR}/shaders"
+target_compile_definitions(CharacterDemo PRIVATE
+    AURORA_ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
 )
-target_link_libraries(DeferredShadowDemo Aurora AuroraPlatform AuroraDemoCommon ${AURORA_SCENE_WHOLE_ARCHIVE})
+target_link_libraries(CharacterDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
+
+# PBRSceneDemo, RenderShadowDemo, DeferredShadowDemo - deprecated, moved to
+# Demos/Deprecated/ (still SDLPlatformWindow-based, not ported to Device
+# yet). No CMake targets until they're migrated.

@@ -1,0 +1,54 @@
+{
+  "materials": [
+    {
+      "name": "Ogre/Skin",
+      "texture_units": [
+        {
+          "texture": "textures/GreenSkin.jpg",
+          "address_mode": "mirror"
+        }
+      ]
+    },
+    {
+      "name": "Ogre/Eyes",
+      "diffuse": [
+        1.0,
+        0.7,
+        0.0
+      ],
+      "emissive": [
+        0.3,
+        0.1,
+        0.0
+      ]
+    },
+    {
+      "name": "Ogre/Earring",
+      "diffuse": [
+        0.7,
+        0.7,
+        0.0
+      ],
+      "texture_units": [
+        {
+          "texture": "textures/spheremap.png"
+        }
+      ]
+    },
+    {
+      "name": "Ogre/Tusks",
+      "texture_units": [
+        {
+          "texture": "textures/tusk.jpg",
+          "scale": [
+            0.2,
+            0.2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "BaseWhite"
+    }
+  ]
+}

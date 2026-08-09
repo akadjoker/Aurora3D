@@ -75,6 +75,15 @@ public:
     // stb_image and uploaded without clamping HDR values.
     bool loadHDRFromFile(const std::string& name);
 
+    // Loads a cube map from six image files, Ogre's "cubic_texture <base>
+    // separateUV" convention: a base name like "morning.jpg" expands to
+    // morning_rt/_lf/_up/_dn/_fr/_bk with the same extension, in the GL face
+    // order (+X,-X,+Y,-Y,+Z,-Z). Requires mType == TEX_TYPE_CUBE.
+    bool loadCubeFromFiles(const std::string& baseName);
+    // Explicit six-file form, when the names don't follow that pattern.
+    // Order is the GL one above, NOT Ogre's script order.
+    bool loadCubeFromFiles(const std::string faces[6]);
+
     // Allocates all six faces and the requested mip chain. Rendering code
     // can attach individual faces/levels through TextureBuffer.
     bool createCubeBuffer(int size, PixelFormat format, int mipLevels = 1);

@@ -65,6 +65,13 @@ public:
     void update(float dt);
     void drawAll();
 
+    // Polls Aurora::Platform::Input directly (mouse move/press/release/wheel,
+    // character input, key press with repeat) and feeds it through
+    // onMouseMove()/onMousePressed()/etc below. Call once per frame, after
+    // Aurora::Platform::Device::update(), instead of copy-pasting the
+    // mouse/keyboard glue into every GUI-using demo.
+    void processEvents(float dt);
+
     // Input feed (called by the application from its own input backend).
     void onMouseMove(int x, int y);
     void onMousePressed(int x, int y, int button);

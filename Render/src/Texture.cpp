@@ -166,6 +166,99 @@ bool Texture::loadHDRFromFile(const std::string& name)
     return ok;
 }
 
+bool Texture::loadCubeFromFiles(const std::string& baseName)
+{
+    // Ogre's separateUV suffixes, reordered into GL's face order
+    // (+X,-X,+Y,-Y,+Z,-Z) rather than the order the script lists them in.
+    static const char* kSuffix[6] = {"_rt", "_lf", "_up", "_dn", "_fr", "_bk"};
+
+    const size_t dot = baseName.find_last_of('.');
+    const std::string stem = (dot == std::string::npos) ? baseName : baseName.substr(0, dot);
+    const std::string ext = (dot == std::string::npos) ? std::string() : baseName.substr(dot);
+
+    std::string faces[6];
+    for (int i = 0; i < 6; ++i)
+        faces[i] = stem + kSuffix[i] + ext;
+    return loadCubeFromFiles(faces);
+}
+
+bool Texture::loadCubeFromFiles(const std::string faces[6])
+{
+    if (mType != TEX_TYPE_CUBE)
+    {
+        Log::error("Texture::loadCubeFromFiles: '%s' is not a cube map texture", mName.c_str());
+        return false;
+    }
+
+    // Decode all six before touching GL: a half-uploaded cube would sample as
+    // garbage on the missing faces rather than failing outright.
+    unsigned char* pixels[6] = {};
+    int width = 0, height = 0;
+    bool ok = true;
+    for (int i = 0; i < 6 && ok; ++i)
+    {
+        ByteArray fileData = FileSystem::getSingleton().readBinary(faces[i]);
+        if (fileData.empty())
+        {
+            Log::error("Texture::loadCubeFromFiles: could not read '%s'", faces[i].c_str());
+            ok = false;
+            break;
+        }
+        int w, h, channelsInFile;
+        pixels[i] = stbi_load_from_memory(fileData.data(), static_cast<int>(fileData.size()),
+                                          &w, &h, &channelsInFile, 4);
+        if (!pixels[i])
+        {
+            Log::error("Texture::loadCubeFromFiles: decode failed for '%s': %s",
+                       faces[i].c_str(), stbi_failure_reason());
+            ok = false;
+            break;
+        }
+        if (i == 0) { width = w; height = h; }
+        // Cube faces must be square and all the same size, or the GL upload
+        // silently produces an incomplete texture.
+        if (w != width || h != height || w != h)
+        {
+            Log::error("Texture::loadCubeFromFiles: '%s' is %dx%d, expected square %dx%d",
+                       faces[i].c_str(), w, h, width, height);
+            ok = false;
+            break;
+        }
+    }
+
+    if (ok)
+    {
+        mWidth = width;
+        mHeight = height;
+        mDepth = 6;
+        mMipLevels = 1;
+        mFormat = PF_R8G8B8A8;
+
+        GLenum glFormat, glType;
+        int channels;
+        GLenum internal = pixelFormatToGL(PF_R8G8B8A8, glFormat, glType, channels);
+        if (!mTexture) glGenTextures(1, &mTexture);
+
+        glBindTexture(GL_TEXTURE_CUBE_MAP, mTexture);
+        for (int face = 0; face < 6; ++face)
+            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, internal,
+                         width, height, 0, glFormat, glType, pixels[face]);
+
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        // Clamp on all three axes: anything else shows visible seams where
+        // adjacent faces meet.
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+    }
+
+    for (int i = 0; i < 6; ++i)
+        if (pixels[i]) stbi_image_free(pixels[i]);
+    return ok;
+}
+
 bool Texture::createCubeBuffer(int size, PixelFormat format, int mipLevels)
 {
     if (mType != TEX_TYPE_CUBE || size <= 0 || mipLevels <= 0)

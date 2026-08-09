@@ -1,0 +1,236 @@
+# Material system refactor - plan
+
+## Context
+
+The material JSON schema built earlier today (techniques/passes/vertex_program/
+fragment_program/sampler names/scheme) was wrong - it copies Ogre's *advanced*
+RTSS-era shader-script shape, not how Ogre's actual `.material` scripts work
+(see assets/models/Ogre.material - `Ogre/Skin`, `Ogre/Eyes`, `Ogre/Earring`,
+`Ogre/Tusks`: just `ambient`/`diffuse`/`emissive`/`texture_unit`, no shader
+names, no scheme, no sampler names). A material describes *appearance data*
+only. It never names a shader, a program, or a uniform. The renderer (and,
+later, the active pipeline - forward or deferred) decides which actual GLSL
+program to use.
+
+Established rules (agreed in conversation, do not relitigate):
+
+1. **Fixed engine uniform contract.** `uModel`/`uView`/`uProj` are always
+   these names, uploaded by `RenderSystem` every draw regardless of whether
+   a material "asks" for them (already true today - `uploadCameraUniforms()`
+   + the direct `uModel` set in `renderSubMesh`). The same fixed-name
+   contract extends to surface data (`uAmbient`/`uDiffuse`/`uEmissive`/
+   `uColorTex`/`uUseColorTex`) and, later, dynamic lighting
+   (`uLightCount`/`uLightPos`/`uLightColor`/...). A shader that doesn't
+   declare one of these names just doesn't get it set (cheap failed
+   `getUniformLocation`, same pattern as `uModel` today) - no material ever
+   registers these by hand.
+2. **Shaders are files, not embedded C++ strings.** Lives in
+   `assets/shaders/`, loaded via `GpuProgramManager::createProgramFromFile`,
+   so iterating on a shader never needs a recompile of the engine.
+3. **Material carries a `program` (symbolic name, always explicit).** Every
+   material entry sets `"program"` - e.g. `"default"`, `"grass"`, `"skybox"`.
+   This is *never* a file path or a uniform name - it's a small, closed
+   vocabulary the engine understands. No implicit fallback if missing from
+   JSON - that's a data-entry error, not a defaulting case.
+4. **A registry maps `(program, active pipeline) -> actual GpuProgram
+   pair`.** One place owns this table. Adding a new program kind = add the
+   shader files + one registry entry; materials of that kind never
+   reference file paths.
+5. **Pass gains real appearance data**: `Vec3 ambient, diffuse, emissive`
+   + existing `texture_units` (already exists via `addTextureUnit`, extend
+   with per-unit `scale` (UV tiling, feeds `uTexScale`) and `address_mode`
+   (GL sampler wrap state, not a uniform - set directly on the `Texture`)).
+6. Materials can be built **by code** (`pass->setAmbient(...)` etc, already
+   just data-setters, no shader knowledge needed) **or by the new minimal
+   JSON schema** - both populate the exact same `Pass` fields.
+
+## JSON schema (final, agreed)
+
+Flat list, one object per material, `name` used to bind against a mesh's
+real submesh `materialName` (no separate "slot" wrapper - redundant).
+
+```json
+{
+  "materials": [
+    {
+      "name": "Ogre/Skin",
+      "program": "default",
+      "ambient": [0.3, 0.8, 0.3],
+      "texture_units": [
+        { "texture": "textures/GreenSkin.jpg", "address_mode": "mirror" }
+      ]
+    },
+    {
+      "name": "Ogre/Eyes",
+      "program": "default",
+      "ambient": [1.0, 0.4, 0.4],
+      "diffuse": [1.0, 0.7, 0.0],
+      "emissive": [0.3, 0.1, 0.0]
+    },
+    {
+      "name": "Ogre/Tusks",
+      "program": "default",
+      "ambient": [0.7, 0.7, 0.6],
+      "texture_units": [
+        { "texture": "textures/tusk.jpg", "scale": [0.2, 0.2] }
+      ]
+    },
+    {
+      "name": "GrassPatch",
+      "program": "grass",
+      "diffuse": [0.3, 0.6, 0.2],
+      "texture_units": [
+        { "texture": "textures/grass.png" }
+      ]
+    }
+  ]
+}
+```
+
+Missing color fields default (ambient/diffuse white-ish, emissive black -
+exact defaults TBD when the Pass fields are added). Missing `texture_units`
+= untextured (`uUseColorTex` off).
+
+## Default shader (today's scope: ambient-light only, no per-light loop yet)
+
+- `assets/shaders/default.vert` - DONE. `uModel`/`uView`/`uProj` (fixed
+  contract) + `uTexScale` (from `texture_units[0].scale`).
+- `assets/shaders/default.frag` - DONE. `uAmbient`/`uDiffuse`/`uEmissive` +
+  `uColorTex`/`uUseColorTex`. `color = (uAmbient + uDiffuse) * texColor +
+  uEmissive` - no dynamic `uLightCount` loop yet (explicitly deferred -
+  "luz ambiente só" for today). Real per-light diffuse/specular is a later
+  step once the light-uniform fixed contract is wired the same way as
+  camera matrices.
+
+## Remaining steps (not yet done)
+
+1. `Render/include/Aurora/Material.h` + `.cpp`: add `ambient`/`diffuse`/
+   `emissive` Vec3 fields + setters/getters to `Pass`; add `program`
+   (string) field + `setProgram()`/`getProgram()` to `Material` (not
+   `Pass` - one material = one program kind); extend `PassTextureUnit`
+   (or wherever texture units live) with `scale` if not already present.
+2. A small `(program name, pipeline) -> GpuProgram pair` registry -
+   decide where it lives (`GpuProgramManager`? a new
+   `ShaderKindRegistry`?) and register `"default"` ->
+   `assets/shaders/default.vert`/`.frag` today. Pipeline dimension can be
+   a no-op/single-value for now since only one render path exists
+   (`Scene::render()`); the registry shape should still take a pipeline
+   parameter so forward/deferred slots in later without a reshape.
+3. `RenderSystem::applyPass()` (or wherever `uModel`/`uView`/`uProj` get
+   uploaded today): add the same fixed-name upload for `uAmbient`/
+   `uDiffuse`/`uEmissive`/`uColorTex`/`uUseColorTex`/`uTexScale` from the
+   bound `Pass`'s data - mirrors the existing `uModel` pattern exactly, no
+   material/JSON declares these.
+4. New minimal JSON parser for the schema above (separate from
+   `MaterialSerializer`'s existing techniques/passes system - that one
+   stays untouched, still used elsewhere). Builds a `Material` by calling
+   the same `Pass` setters code would use, resolving `program` through the
+   registry from step 2.
+5. Rewrite `assets/models/ogrehead.materials.json` in the new schema
+   (content already drafted above, matches `assets/models/Ogre.material`
+   1:1: Ogre/Skin, Ogre/Eyes, Ogre/Earring, Ogre/Tusks, BaseWhite).
+6. `MeshManager::load()`'s existing companion-file auto-load (already
+   calls the material-library loader generically) points at the new
+   parser instead of `MaterialSerializer::loadLibrary`.
+7. Build + the user visually verifies the ogre head renders correctly
+   (real ambient/diffuse/emissive/texture per part, textured skin/tusks/
+   earring, colored eyes) before calling this done.
+
+## Explicitly out of scope for today
+
+- Forward vs. deferred pipeline shader selection (the `pipeline` dimension
+  of the registry is scaffolded but not exercised - only one path exists
+  today).
+- Dynamic per-light diffuse/specular in `default.frag` (ambient-only is the
+  agreed scope for the first pass).
+- Touching `MaterialSerializer`'s existing techniques/passes JSON system -
+  it's left as-is for whatever else currently depends on it.
+
+## TODO - later (Fresnel/water, skybox) - material features not built yet
+
+Real `Ogre.material`/`Examples.material` entries that need matching engine
+support before those demos can be authored. Not started - captured here so
+the vocabulary/shape is settled before it's needed.
+
+- **Animated texture UV**: `scroll_anim X Y` (per-second UV scroll) and
+  `rotate_anim speed` (per-second UV rotation) on a `texture_units` entry -
+  distinct from the static `scale` already supported. Needs a per-texture-
+  unit time-accumulator (mirrors `PassTextureUnit`'s existing frame-animation
+  `elapsed`/`update(dt)` pattern) and `uTexScroll`/`uTexRotate`-style fixed
+  uniforms in whatever shader kind uses it (not `default` - water/skybox get
+  their own kind, see the `program` mechanism already built).
+- **`env_map spherical`**: reflection/environment mapping mode for a texture
+  unit (used by `Ogre/Earring` for real, and by the water passes) - today we
+  just sample it as a plain 2D texture, no env-map UV projection. Needs a
+  per-texture-unit "projection mode" flag and shader support.
+- **Multi-pass materials with blending**: several `pass` entries under one
+  material (`scene_blend colour_blend`/`scene_blend add`, `depth_write off`,
+  `cull_hardware none`) for water-style multi-layer transparency/additive
+  effects. `Technique`/`Pass` already support multiple passes structurally -
+  the simple JSON schema (`loadSimpleLibrary`) only reads ONE pass per
+  material today and needs extending to a `passes` array, still with no
+  shader/sampler names in it.
+- **`lighting off`**: a pass that ignores ambient/diffuse shading entirely
+  (pure texture or additive effect) - needs a flag once the shader actually
+  has a lighting term to turn off (today's `default.frag` has no toggle
+  since it's always ambient-only).
+- **Cubemap textures** (`texture nm.png cubic`, `tex_address_mode clamp`):
+  skybox needs `Texture::Type` = cubemap (6 faces) support, distinct from
+  today's plain 2D `texture_units` entries - a real feature gap, not just a
+  JSON field.
+
+
+
+
+
+todo
+texture_unit
+			{
+				texture Water01.jpg
+				env_map spherical
+				scroll_anim 0.01 0.01
+			}
+
+pass
+		{
+			scene_blend colour_blend
+			depth_write off
+pass
+		{
+			scene_blend colour_blend
+			depth_write off
+
+			texture_unit
+			{
+				texture Water02.jpg
+				env_map spherical
+				scroll_anim 0.01 0.01
+				rotate_anim 0.03
+			}
+		}
+
+        pass
+		{
+			lighting off
+			scene_blend add
+			depth_write off
+			cull_hardware none
+			cull_software none
+
+material Examples/TrippySkyBox
+{
+	technique
+	{
+		pass
+		{
+			lighting off
+			depth_write off
+
+			texture_unit
+			{
+				texture nm.png cubic
+				tex_address_mode clamp
+			}
+		}
+	}
+}

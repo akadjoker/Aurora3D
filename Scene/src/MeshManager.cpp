@@ -104,6 +104,22 @@ SkeletalMesh* MeshManager::loadSkeletal(const std::string& name, const std::stri
             Log::error("MeshManager: '%s' links skeleton '%s' but it failed to load", mcfFile.c_str(), skelFile.c_str());
     }
 
+    // Same companion-material convention as load(): a skeletal mesh is still
+    // a mesh with named material slots, and callers shouldn't have to bind
+    // them by hand just because it happens to have bones. Without this a
+    // skinned mesh could only ever get materials from demo code matching slot
+    // names itself, which is exactly what the old SandboxDemo had to do.
+    const std::string materialPath = materialLibraryOf(mcfFile);
+    if (FileSystem::getSingleton().exists(materialPath))
+    {
+        std::map<std::string, Material*> bindings;
+        if (!MaterialSerializer::loadSimpleLibrary(materialPath, bindings))
+            Log::error("MeshManager: failed to load material library '%s'", materialPath.c_str());
+        else
+            for (const auto& binding : bindings)
+                mesh->setMaterial(binding.first, binding.second);
+    }
+
     mSkeletalMeshes[name] = skel;
     return skel;
 }
@@ -169,6 +185,27 @@ Mesh* MeshManager::load(const std::string& name, const std::string& filename, st
         remove(name);
         return nullptr;
     }
+
+    // Sibling "<file>.materials.json" (Aurora::Scene::MaterialSerializer),
+    // applied uniformly regardless of mesh format (.mesh/.obj/.mcf) - a
+    // material library binds by the mesh's own real submesh material slot
+    // names (see loadOgreMesh/loadWavefrontObj/loadMCF setting
+    // SubMesh::materialName), and MeshRenderer::setMesh() picks these up
+    // automatically. Callers shouldn't have to know or care which loader a
+    // mesh went through to get real materials.
+    const std::string materialPath = materialLibraryOf(filename);
+    if (FileSystem::getSingleton().exists(materialPath))
+    {
+        std::map<std::string, Material*> bindings;
+        if (!MaterialSerializer::loadSimpleLibrary(materialPath, bindings))
+        {
+            Log::error("MeshManager: failed to load material library '%s'", materialPath.c_str());
+            remove(name);
+            return nullptr;
+        }
+        for (const auto& binding : bindings)
+            mesh->setMaterial(binding.first, binding.second);
+    }
     return mesh;
 }
 
@@ -198,38 +235,18 @@ bool MeshManager::loadMCF(const std::string& filename, Mesh* outMesh)
     if (!ReadMCFMesh(filename, data, outMesh, &materials, &skeletonLink))
         return false;
 
+    // CHUNK_MATS is name-only (v2.00) - these are just slot names to bind
+    // against below; real color/texture data comes entirely from the
+    // sibling .materials.json via MaterialSerializer::loadLibrary.
     std::vector<MeshMaterialInfo> meshMaterials;
     meshMaterials.reserve(materials.size());
     for (const MCFMaterialInfo& source : materials)
     {
         MeshMaterialInfo material;
         material.name = source.name;
-        material.baseColor = source.baseColor;
-        material.metallic = source.metallic;
-        material.roughness = source.roughness;
-        for (const MCFMaterialTexture& texture : source.textures)
-        {
-            if (texture.type == 0) material.diffuseTexture = texture.path;
-            else if (texture.type == 1) material.normalTexture = texture.path;
-            else if (texture.type == 2) material.detailTexture = texture.path;
-            else if (texture.type == 4) material.emissiveTexture = texture.path;
-        }
         meshMaterials.push_back(material);
     }
     outMesh->setMaterials(std::move(meshMaterials));
-
-    const std::string materialPath = materialLibraryOf(filename);
-    if (FileSystem::getSingleton().exists(materialPath))
-    {
-        std::map<std::string, Material*> bindings;
-        if (!MaterialSerializer::loadLibrary(materialPath, bindings))
-        {
-            Log::error("MeshManager: failed to load material library '%s'", materialPath.c_str());
-            return false;
-        }
-        for (const auto& binding : bindings)
-            outMesh->setMaterial(binding.first, binding.second);
-    }
     return true;
 }
 

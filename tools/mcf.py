@@ -10,14 +10,9 @@ import struct
 MCF_MESH_MAGIC = 0x4D46434D   # "MCFM"
 MCF_SKEL_MAGIC = 0x5346434D   # "MCFS"
 MCF_ANIM_MAGIC = 0x4146434D   # "MCFA"
-MCF_VERSION = 101
-
-# ── texture types (MATS) ──
-MCFTEX_ALBEDO = 0
-MCFTEX_NORMAL = 1
-MCFTEX_DETAIL = 2
-MCFTEX_LIGHTMAP = 3
-MCFTEX_EMISSIVE = 4
+MCF_VERSION = 200   # v2.00 - CHUNK_MATS is name-only; real material data
+                    # (color/textures/techniques) lives in the sibling
+                    # "<mesh>.materials.json" (Aurora::Scene::MaterialSerializer).
 
 # ── chunk ids ──
 CHUNK_MATS = 0x4D415453
@@ -48,10 +43,6 @@ MCFT_FLOAT3 = 3
 MCFT_FLOAT4 = 4
 MCFT_UBYTE4 = 9
 MCFT_USHORT4 = 10
-
-MCFK_BASIC = 0
-MCFK_REFLECTIVE = 1
-MCFK_PBR = 2
 
 MCFSURF_SKINNED = 1 << 0
 MCFSURF_TWO_SIDED = 1 << 1

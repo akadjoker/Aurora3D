@@ -13,7 +13,6 @@
 //
 // LT_POINT=0, LT_DIRECTIONAL=1, LT_SPOT=2 - must match Light.h's LightType.
 
-#define AURORA_MAX_LIGHTS 8
 #define AURORA_LIGHT_POINT 0.0
 #define AURORA_LIGHT_DIRECTIONAL 1.0
 #define AURORA_LIGHT_SPOT 2.0
@@ -25,6 +24,11 @@ uniform vec4 uLightAttenuation[AURORA_MAX_LIGHTS]; // range, constant, linear, q
 uniform float uLightType[AURORA_MAX_LIGHTS];
 uniform vec2 uLightSpotCos[AURORA_MAX_LIGHTS];     // x=inner cos, y=outer cos
 uniform int uLightCount;
+// Which shadow slot each light was given this frame (-1 = casts nothing).
+// Filled by RenderSystem from Light::getShadowSlot().
+uniform float uLightShadowSlot[AURORA_MAX_LIGHTS];
+
+#pragma include "shaders/shadow_local.glsl"
 
 // One physically based direct-light contribution. The BRDF implementation
 // is shared with deferred_light.frag through pbr_brdf.glsl.
@@ -57,7 +61,17 @@ vec3 Aurora_EvaluateSingleLight(int i, vec3 worldPos, vec3 normal, vec3 viewDir,
         }
     }
 
-    vec3 radiance = uLightDiffuse[i] * atten;
+    // Local shadowing. Directional lights are the sun's job (CSM), so only
+    // point/spot consult a slot here; an unslotted light returns 1.0.
+    float shadow = 1.0;
+    if (type == AURORA_LIGHT_POINT)
+        shadow = Aurora_PointShadow(int(uLightShadowSlot[i]),
+                                    uLightPosition[i] - worldPos,
+                                    uLightAttenuation[i].x);
+    else if (type == AURORA_LIGHT_SPOT)
+        shadow = Aurora_SpotShadow(int(uLightShadowSlot[i]), worldPos);
+
+    vec3 radiance = uLightDiffuse[i] * atten * shadow;
     return Aurora_EvaluateDirectPBR(albedo, metallic, roughness,
                                     normal, viewDir, toLight, radiance);
 }
