@@ -23,6 +23,7 @@ namespace Aurora
     class Mesh;
     class HardwareVertexBuffer;
     class CascadedShadowMap;
+    class ImageBasedLighting;
 
     namespace Scene
     {
@@ -79,6 +80,23 @@ namespace Aurora
             SceneShadows &getShadows() { return mShadows; }
             const SceneShadows &getShadows() const { return mShadows; }
 
+            // Iluminacao baseada em imagem: um panorama HDR passa a ser a luz
+            // indirecta da cena, em vez da cor chapada de setAmbientColour().
+            // E o que faz uma superficie em sombra receber cor do ceu por cima
+            // e do chao por baixo, e o que impede um metal de ser preto - um
+            // metal nao tem difuso, so reflecte o ambiente.
+            //
+            // O mapa e construido na primeira vez que a cena e desenhada (a
+            // conversao precisa do RenderSystem), por isso isto pode ser
+            // chamado antes de existir qualquer render.
+            //
+            // alsoSetSky: usa o mesmo ambiente como skybox, para o que se ve
+            // e o que ilumina nao se contradizerem.
+            void setEnvironment(const std::string &hdrPath, bool alsoSetSky = true);
+            const std::string &getEnvironment() const { return mEnvironmentPath; }
+            void setEnvironmentIntensity(float i) { mEnvironmentIntensity = i; }
+            float getEnvironmentIntensity() const { return mEnvironmentIntensity; }
+
             // How the scene is shaded. RM_UNLIT drops lighting and shadows to
             // show flat surface colour - for inspecting an animation or a
             // model without anything else in the way. It is a CONTEXT switch,
@@ -91,8 +109,21 @@ namespace Aurora
             void setRenderMode(RenderMode mode) { mRenderMode = mode; }
             RenderMode getRenderMode() const { return mRenderMode; }
 
-            void setAmbientColour(const Vec3 &c) { mAmbientColour = c; }
+            // A cor pedida aqui e a do ambiente ao meio-dia. setSunHour()
+            // atenua-a e tinge-a conforme a altura do sol, senao a meia-noite
+            // a cena ficava com o mesmo ambiente do meio-dia.
+            void setAmbientColour(const Vec3 &c);
             const Vec3 &getAmbientColour() const { return mAmbientColour; }
+
+            // Quanto do ambiente acima sobrevive ao IBL - ver
+            // RenderSystem::setAmbientFill(). Montar um environment map
+            // substitui o ambiente chapado, e num sitio cujo HDR dá quase
+            // nada nas direcções que uma zona em sombra vê, essa zona vai a
+            // preto sem que o setAmbientColour a possa levantar. Isto é a
+            // válvula: 0 (default) mantém o comportamento físico, 1 soma o
+            // ambiente inteiro por cima, escalado pelo AO.
+            void setAmbientFill(float fill) { mAmbientFill = fill < 0.0f ? 0.0f : fill; }
+            float getAmbientFill() const { return mAmbientFill; }
 
             // Depth-first search over the whole tree (every top-level object
             // and its descendants). Returns the first match, or null.
@@ -235,9 +266,13 @@ namespace Aurora
             // lightDir comes from getSunLight().getDirection() - no longer a
             // parameter, so animating the sun is just getSunLight().setDirection(...)
             // before this call, same as any other Light.
+            // maxDistance: até onde as cascatas se estendem, independente do
+            // far clip da câmara. 0 = usar o far clip (o comportamento
+            // antigo). Ver SceneShadows::setMaxDistance para o porquê.
             void updateShadowMaps(RenderSystem &rs, CascadedShadowMap &csm,
                                    Material *casterMaterial, float aspect, float lambda = 0.95f,
-                                   ShadowFitMode fitMode = CSM_FIT_SIMPLE);
+                                   ShadowFitMode fitMode = CSM_FIT_SIMPLE,
+                                   float maxDistance = 0.0f);
 
             // Top-level GameObjects only (each owns its own children) -
             // SceneSerializer::save() walks this to write the whole tree.
@@ -326,9 +361,22 @@ namespace Aurora
             // hardcoding individually before this existed.
             Light mSunLight{LT_DIRECTIONAL};
             float mSunHour = 12.0f;
+            // mAmbientBase e o que o utilizador pediu (ambiente ao meio-dia);
+            // mAmbientColour e o valor efectivo depois de aplicada a hora.
+            Vec3 mAmbientBase{0.16f, 0.17f, 0.2f};
             Vec3 mAmbientColour{0.16f, 0.17f, 0.2f};
+            float mAmbientFill = 0.0f;
+            // Ambiente = base * dia, mas nunca zero: mesmo de noite ha luz das
+            // estrelas/lua, e a zero as sombras ficavam pretas absolutas.
+            void applyAmbientForSun();
             Sky mSky;
             SceneShadows mShadows;
+            void buildEnvironment(RenderSystem &rs);
+            ImageBasedLighting *mEnvironment = nullptr;
+            std::string mEnvironmentPath;
+            bool mEnvironmentPending = false;
+            bool mEnvironmentToSky = true;
+            float mEnvironmentIntensity = 1.0f;
             RenderMode mRenderMode = RM_LIT;
         };
 

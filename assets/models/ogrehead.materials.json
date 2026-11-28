@@ -5,9 +5,13 @@
       "texture_units": [
         {
           "texture": "textures/GreenSkin.jpg",
-          "address_mode": "mirror"
+          "address_mode": "mirror",
+          "role": "albedo"
         }
-      ]
+      ],
+      "program": "standard",
+      "metallic": 0.0,
+      "roughness": 0.6
     },
     {
       "name": "Ogre/Eyes",
@@ -20,7 +24,10 @@
         0.3,
         0.1,
         0.0
-      ]
+      ],
+      "program": "standard",
+      "metallic": 0.0,
+      "roughness": 0.6
     },
     {
       "name": "Ogre/Earring",
@@ -31,9 +38,13 @@
       ],
       "texture_units": [
         {
-          "texture": "textures/spheremap.png"
+          "texture": "textures/spheremap.png",
+          "role": "albedo"
         }
-      ]
+      ],
+      "program": "standard",
+      "metallic": 0.0,
+      "roughness": 0.6
     },
     {
       "name": "Ogre/Tusks",
@@ -43,12 +54,19 @@
           "scale": [
             0.2,
             0.2
-          ]
+          ],
+          "role": "albedo"
         }
-      ]
+      ],
+      "program": "standard",
+      "metallic": 0.0,
+      "roughness": 0.6
     },
     {
-      "name": "BaseWhite"
+      "name": "BaseWhite",
+      "program": "standard",
+      "metallic": 0.0,
+      "roughness": 0.6
     }
   ]
 }

@@ -97,10 +97,10 @@ bool ImageBasedLighting::create(RenderSystem& rs, Texture* equirectangular,
         return false;
     }
 
-    FullscreenPass capture("pp_fullscreen.vert", "shaders/ibl_equirect_to_cube.frag");
-    FullscreenPass irradiance("pp_fullscreen.vert", "shaders/ibl_irradiance.frag");
-    FullscreenPass prefilter("pp_fullscreen.vert", "shaders/ibl_prefilter.frag");
-    FullscreenPass brdf("pp_fullscreen.vert", "shaders/ibl_brdf_lut.frag");
+    FullscreenPass capture("shaders/pp_fullscreen.vert", "shaders/ibl_equirect_to_cube.frag");
+    FullscreenPass irradiance("shaders/pp_fullscreen.vert", "shaders/ibl_irradiance.frag");
+    FullscreenPass prefilter("shaders/pp_fullscreen.vert", "shaders/ibl_prefilter.frag");
+    FullscreenPass brdf("shaders/pp_fullscreen.vert", "shaders/ibl_brdf_lut.frag");
     capture.getPass()->addTextureUnit(0, equirectangular, "uEquirectangularMap");
     irradiance.getPass()->addTextureUnit(0, mEnvironment, "uEnvironmentMap");
     prefilter.getPass()->addTextureUnit(0, mEnvironment, "uEnvironmentMap");

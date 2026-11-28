@@ -1,0 +1,73 @@
+{
+  "_comment": [
+    "Biblioteca do CascadeShadowDemo. Como examples.materials.json, é",
+    "carregada explicitamente pelo demo e depois os materiais existem por",
+    "nome:",
+    "",
+    "    MaterialSerializer::loadSimpleLibrary(\"materials/shadowlab.materials.json\");",
+    "    renderer->setMaterial(MaterialManager::getSingleton().getByName(\"ShadowLab/Ground\"));",
+    "",
+    "Só dados de superfície: sem 'program', sem 'ambient', sem uniforms - a",
+    "Scene escolhe o shader e é dona do ambiente.",
+    "",
+    "As roughness variam de propósito: uma sombra lida de forma diferente",
+    "sobre um difuso mate e sobre um specular apertado, e é assim que se vê",
+    "acne que um cinzento chapado esconderia."
+  ],
+  "materials": [
+    {
+      "name": "ShadowLab/Ground",
+      "diffuse": [0.72, 0.72, 0.70],
+      "metallic": 0.0,
+      "roughness": 0.85
+    },
+    {
+      "name": "ShadowLab/GroundGrass",
+      "diffuse": [1.0, 1.0, 1.0],
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "texture_units": [
+        {
+          "texture": "textures/grass_1024.jpg",
+          "address_mode": "wrap"
+        }
+      ]
+    },
+    {
+      "name": "ShadowLab/Pillar",
+      "diffuse": [1.0, 1.0, 1.0],
+      "metallic": 0.0,
+      "roughness": 0.7,
+      "texture_units": [
+        {
+          "texture": "textures/rockwall.tga",
+          "address_mode": "wrap"
+        }
+      ]
+    },
+    {
+      "name": "ShadowLab/Chalk",
+      "diffuse": [0.85, 0.85, 0.82],
+      "metallic": 0.0,
+      "roughness": 0.95
+    },
+    {
+      "name": "ShadowLab/Terracotta",
+      "diffuse": [0.72, 0.29, 0.18],
+      "metallic": 0.0,
+      "roughness": 0.55
+    },
+    {
+      "name": "ShadowLab/Teal",
+      "diffuse": [0.16, 0.45, 0.48],
+      "metallic": 0.0,
+      "roughness": 0.35
+    },
+    {
+      "name": "ShadowLab/Metal",
+      "diffuse": [0.86, 0.87, 0.90],
+      "metallic": 1.0,
+      "roughness": 0.28
+    }
+  ]
+}

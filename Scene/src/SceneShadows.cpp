@@ -125,7 +125,8 @@ namespace Aurora
             if (!isEnabled() || !mCasterMaterial) return;
             scene.updateShadowMaps(rs, *mShadowMap, mCasterMaterial, aspect, mLambda,
                                     mFitMode == FIT_FOCUSED ? Scene::CSM_FIT_FOCUSED
-                                                            : Scene::CSM_FIT_SIMPLE);
+                                                            : Scene::CSM_FIT_SIMPLE,
+                                    mMaxDistance);
         }
 
     }

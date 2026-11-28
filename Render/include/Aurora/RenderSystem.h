@@ -184,6 +184,23 @@ public:
     void setIBLIntensity(float intensity) { mIBLIntensity = intensity < 0.0f ? 0.0f : intensity; }
     float getIBLIntensity() const { return mIBLIntensity; }
 
+    // Quanto do ambiente chapado (setAmbientColour) SOBREVIVE ao IBL.
+    //
+    // O termo indirecto é uma escolha entre fontes - lightmap, senão IBL,
+    // senão ambiente chapado - por isso montar um environment map desliga o
+    // ambiente por completo. Fisicamente é o correcto (o IBL já É a luz
+    // indirecta, somar o outro por cima é contá-la duas vezes), mas quando o
+    // IBL de um sítio dá quase nada nas direcções que uma zona em sombra vê,
+    // essa zona vai a preto e nada no setAmbientColour a levanta.
+    //
+    // Isto é a válvula de escape: 0 (o default) mantém o comportamento
+    // físico, 1 volta a somar o ambiente inteiro por cima do IBL. Está
+    // escalado pelo AO do material, por isso é um piso de luz e não uma
+    // lavagem plana - os recantos continuam mais escuros que as superfícies
+    // abertas.
+    void setAmbientFill(float fill) { mAmbientFill = fill < 0.0f ? 0.0f : fill; }
+    float getAmbientFill() const { return mAmbientFill; }
+
     // GPU skinning bone palette for the NEXT draw call (see RenderPipeline's
     // per-item ApplyItemBones, MeshRenderer::setBonePalette) - non-owning,
     // uploaded to uBoneMatrices[]/uUseSkinning by applyPass() whenever the
@@ -222,6 +239,15 @@ public:
     // lookups already happening for uModel/uProj/uView.
     void setShadowMap(CascadedShadowMap* csm) { mShadowMap = csm; }
     CascadedShadowMap* getShadowMap() const { return mShadowMap; }
+
+    // Tinta cada fragmento com a cor da cascata que o sombreia
+    // (vermelho/verde/azul/amarelo, perto para longe). Vive aqui e não no
+    // pipeline porque a decisão é do shader lit: em forward é a standard.frag
+    // que lê uDebugShowCascades, e uma flag na ForwardPipeline não chegava
+    // lá. DeferredPipeline tem a sua própria cópia, que escreve no seu
+    // fullscreen pass.
+    void setDebugShowCascades(bool show) { mDebugShowCascades = show; }
+    bool getDebugShowCascades() const { return mDebugShowCascades; }
 
     // Pipeline is a swappable strategy (forward/deferred/...); RenderSystem
     // owns whatever is set here and defaults to ForwardPipeline.
@@ -320,8 +346,10 @@ private:
     int mBoneCount = 0;
     RenderPipeline* mPipeline;
     CascadedShadowMap* mShadowMap = nullptr;
+    bool mDebugShowCascades = false;
     const ImageBasedLighting* mIBL = nullptr;
     float mIBLIntensity = 1.0f;
+    float mAmbientFill = 0.0f;
 
     void renderSubMeshWithPass(SubMesh* subMesh, Pass* pass);
     void renderSubMeshInstancedWithPass(SubMesh* subMesh, Pass* pass, HardwareVertexBuffer* instanceBuffer, size_t instanceCount);

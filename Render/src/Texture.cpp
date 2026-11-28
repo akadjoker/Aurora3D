@@ -25,6 +25,8 @@ static GLenum pixelFormatToGL(PixelFormat pf, GLenum& format, GLenum& type, int&
             format = GL_RGB; type = GL_UNSIGNED_BYTE; channels = 3; return GL_RGB;
         case PF_R8G8B8A8:
             format = GL_RGBA; type = GL_UNSIGNED_BYTE; channels = 4; return GL_RGBA;
+        case PF_SRGB8A8:
+            format = GL_RGBA; type = GL_UNSIGNED_BYTE; channels = 4; return GL_SRGB8_ALPHA8;
         case PF_A8R8G8B8:
             format = GL_BGRA; type = GL_UNSIGNED_BYTE; channels = 4; return GL_RGBA;
         case PF_DEPTH16:
@@ -121,7 +123,7 @@ bool Texture::loadFromMemory(int width, int height, PixelFormat format, const vo
     return true;
 }
 
-bool Texture::loadFromFile(const std::string& name)
+bool Texture::loadFromFile(const std::string& name, bool srgb)
 {
     ByteArray fileData = FileSystem::getSingleton().readBinary(name);
     if (fileData.empty())
@@ -139,7 +141,7 @@ bool Texture::loadFromFile(const std::string& name)
         return false;
     }
 
-    bool ok = loadFromMemory(w, h, PF_R8G8B8A8, pixels);
+    bool ok = loadFromMemory(w, h, srgb ? PF_SRGB8A8 : PF_R8G8B8A8, pixels);
     stbi_image_free(pixels);
     return ok;
 }

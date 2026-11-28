@@ -90,10 +90,6 @@ int main(int, char **)
     MaterialManager &matMgr = MaterialManager::getSingleton();
     MeshManager &meshMgr = MeshManager::getSingleton();
 
-    // One surface shader for every material in the scene; materials
-    // carry no program name (see engine.plan).
-    matMgr.setSurfaceProgram("shaders/default.vert", "shaders/default_caustic.frag");
-    matMgr.registerProgramKind("fresnel", "shaders/fresnel.vert", "shaders/fresnel.frag");
 
  
 
@@ -129,26 +125,6 @@ int main(int, char **)
     else Log::error("Failed to load RomanBathLower.mesh");
 
  
-    std::vector<Texture *> causticFrames;
-    TextureManager &texMgr = TextureManager::getSingleton();
-    for (int i = 0; i < 32; ++i)
-    {
-        char path[64];
-        snprintf(path, sizeof(path), "caustic_%d.png", i);
-        Texture *tex = texMgr.createManual(path);
-        if (tex->loadFromFile(path))
-            causticFrames.push_back(tex);
-        else
-            Log::error("Failed to load %s", path);
-    }
-    if (Material *blueTile = matMgr.getByName("RomanBath/BlueTile"))
-    {
-        // Unit 2: the material's JSON already claims 0 (bluetile) and 1
-        // (lightmap), matching RomanBath.material's three texture_units.
-        Pass *pass = blueTile->getBestPass(Technique::SCHEME_FORWARD, false);
-        pass->addTextureUnit(2, nullptr, "uCausticTex");
-        pass->setTextureUnitAnimated(2, causticFrames, 5.0f);
-    }
  
     Mesh *waterMesh = meshMgr.createPlane("fresnel_water", 700.0f, 1300.0f, 3.0f, 10, 10);
     GameObject *waterGo = scene.create("Water");
@@ -156,7 +132,7 @@ int main(int, char **)
     MeshRenderer *waterRenderer = waterGo->addComponent<MeshRenderer>();
     waterRenderer->setMesh(waterMesh);
 
-    Material *waterMat = matMgr.createFromProgram("WaterMaterial", "fresnel");
+    Material *waterMat = matMgr.createFromProgram("WaterMaterial", "water");
     if (!waterMat)
     {
         Log::error("Failed to create WaterMaterial (fresnel program)");
@@ -166,6 +142,7 @@ int main(int, char **)
     Pass *waterPass = waterMat->getBestPass(Technique::SCHEME_FORWARD, false);
 
 
+    TextureManager &texMgr = TextureManager::getSingleton();
     Texture *noiseTex = texMgr.createManual("waves2.png");
     if (!noiseTex->loadFromFile("waves2.png"))
         Log::error("Failed to load waves2.png (fresnel noise map)");
@@ -174,37 +151,13 @@ int main(int, char **)
     waterPass->addTextureUnit(1, nullptr, "uReflectionTex");
     waterPass->addTextureUnit(2, nullptr, "uRefractionTex");
     waterPass->addTextureUnit(3, nullptr, "uRefractionDepth");
-
-    // Soft shoreline needs the surface alpha-blended over the scene. A
-    // blend-enabled pass also routes through the Scene's back-to-front
-    // transparent queue (see Scene::queueEntry), so the water draws after
-    // the opaque geometry it fades against.
     waterPass->setSceneBlending(SBF_SOURCE_ALPHA, SBF_ONE_MINUS_SOURCE_ALPHA);
     waterPass->setDepthWrite(false);
-    // Visible from underneath too - the camera is free to go below the
-    // surface, and a one-sided plane would simply vanish down there.
+ 
     waterPass->setCullingMode(CULL_NONE);
 
-    // Exactly the values from Examples/FresnelReflectionRefraction
- 
-    waterPass->getVertexProgramParameters()->setNamedAutoConstant("uTime", ACT_TIME);
-    waterPass->getVertexProgramParameters()->setNamedConstant("uTimeScale", 0.05f);
-    waterPass->getVertexProgramParameters()->setNamedConstant("uScroll", 1.0f);
-    waterPass->getVertexProgramParameters()->setNamedConstant("uScale", 1.0f);
-    waterPass->getVertexProgramParameters()->setNamedConstant("uNoise", 1.0f);
-    waterPass->getFragmentProgramParameters()->setNamedConstant("uFresnelBias", -0.1f);
-    waterPass->getFragmentProgramParameters()->setNamedConstant("uFresnelScale", 1.8f);
-    waterPass->getFragmentProgramParameters()->setNamedConstant("uFresnelPower", 8.0f);
-    waterPass->getFragmentProgramParameters()->setNamedConstant("uNoiseScale", 0.05f);
-    waterPass->getFragmentProgramParameters()->setNamedConstant("uTintColour", 0.0f, 0.05f, 0.05f);
-    // Soft-shoreline params (not from Ogre - its Fresnel sample has a hard
-    // water edge; this follows razor3d's WaterNode instead). uShoreFade is in
-    // world units, sized for this scene: the pool is 80 units deep.
-    waterPass->getFragmentProgramParameters()->setNamedConstant("uShoreFade", 12.0f);
 
-    // Fresnel.h::setupWater(): TextureManager::createManual(..., 512, 512, ...)
-    // for both the reflection and refraction render targets - fixed size,
-    // not screen size.
+ 
     const int kRTSize = 512;
     RenderTexture *reflectionRT = new RenderTexture("fresnel_reflection", kRTSize, kRTSize, PF_R8G8B8A8, true);
     RenderTexture *refractionRT = new RenderTexture("fresnel_refraction", kRTSize, kRTSize, PF_R8G8B8A8, true);
@@ -216,8 +169,6 @@ int main(int, char **)
     waterPass->setTextureUnitTexture(1, reflectionRT->getColourTexture());
     waterPass->setTextureUnitTexture(2, refractionRT->getColourTexture());
     waterPass->setTextureUnitTexture(3, refractionRT->getDepthTexture());
-    // Must match the camera the refraction pass was rendered with, or
-    // linearDepth() in the shader decodes to the wrong world distance.
     waterPass->getFragmentProgramParameters()->setNamedConstant("uCamNear", camera->getNearClip());
     waterPass->getFragmentProgramParameters()->setNamedConstant("uCamFar", camera->getFarClip());
 

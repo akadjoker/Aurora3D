@@ -1,0 +1,66 @@
+{
+  "_comment": [
+    "Catálogo de programas. Um material referencia uma destas entradas pelo",
+    "NOME e nunca vê um caminho de ficheiro nem um nome de uniform.",
+    "O motor carrega todos os programas no arranque, e cada material escolhe",
+    "um pelo nome. Adicionar um shader e editar este ficheiro, nao o motor."
+  ],
+
+  "programs": [
+    {
+      "name": "standard",
+      "vertex": "shaders/standard.vert",
+      "fragment": "shaders/standard.frag"
+    },
+    {
+      "name": "simple",
+      "vertex": "shaders/default.vert",
+      "fragment": "shaders/default.frag"
+    },
+    {
+      "name": "caustic",
+      "vertex": "shaders/default.vert",
+      "fragment": "shaders/default_caustic.frag"
+    },
+    {
+      "name": "water",
+      "vertex": "shaders/fresnel.vert",
+      "fragment": "shaders/fresnel.frag",
+      "params": {
+        "uTimeScale": 0.05,
+        "uScroll": 1.0,
+        "uScale": 1.0,
+        "uNoise": 1.0,
+        "uFresnelBias": -0.1,
+        "uFresnelScale": 1.8,
+        "uFresnelPower": 8.0,
+        "uNoiseScale": 0.05,
+        "uTintColour": [0.0, 0.05, 0.05],
+        "uShoreFade": 12.0
+      },
+      "auto_params": { "uTime": "time" }
+    },
+    {
+      "name": "ocean",
+      "vertex": "shaders/ocean.vert",
+      "fragment": "shaders/ocean.frag",
+      "params": {
+        "uBumpScale": 0.2,
+        "uTextureScale": [25.0, 26.0],
+        "uBumpSpeed": [0.015, 0.005],
+        "uWaveFreq": 0.028,
+        "uWaveAmp": 1.8,
+        "uDeepColor": [0.0, 0.3, 0.5],
+        "uShallowColor": [0.0, 1.0, 1.0],
+        "uReflectionColor": [0.95, 1.0, 1.0],
+        "uReflectionAmount": 1.0,
+        "uReflectionBlur": 0.0,
+        "uWaterAmount": 0.3,
+        "uFresnelPower": 5.0,
+        "uFresnelBias": 0.328,
+        "uHdrMultiplier": 0.471
+      },
+      "auto_params": { "uTime": "time" }
+    }
+  ]
+}

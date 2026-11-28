@@ -57,6 +57,13 @@ public:
     // so this is all a shared library like Ogre's Examples.material needs:
     //     MaterialSerializer::loadSimpleLibrary("materials/examples.materials.json");
     //     renderer->setMaterial(matMgr.getByName("Examples/Rockwall"));
+    // Loads the program catalog (assets/shaders/programs.default.json) and
+    // registers every entry in MaterialManager. Materials then reference
+    // those by name; a material never names a shader file or a uniform.
+    // Called automatically the first time a material library is loaded, so a
+    // project only calls it directly to add a second catalog.
+    static bool loadProgramCatalog(const std::string &path);
+
     static bool loadSimpleLibrary(const std::string &path);
 
     // Same, but also hands back the name->Material map. Only callers that
@@ -64,6 +71,14 @@ public:
     // mesh's submesh material names); everything else wants the form above.
     static bool loadSimpleLibrary(const std::string &path,
                                   std::map<std::string, Material*> &outMaterials);
+
+    // A biblioteca companheira de uma mesh pode vir dos dois lados: autorada
+    // a mao (ou gerada de um .mtl), na forma simples acima, ou escrita pelo
+    // motor por saveLibrary() ao gravar um .mcf, na forma slot/tecnicas. Quem
+    // carrega uma mesh nao sabe nem tem de saber qual delas esta no disco -
+    // isto olha para o ficheiro e chama o leitor certo.
+    static bool loadMeshLibrary(const std::string &path,
+                                std::map<std::string, Material*> &outMaterials);
 };
 
 } // namespace Scene

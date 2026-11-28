@@ -351,70 +351,77 @@ namespace Aurora
         for (int i = 0; i < 8; ++i) center += camFrustumCorners[i];
         center *= (1.0f / 8.0f);
 
-        // Eye = 'center' with its s/u components zeroed out, i.e. projected
-        // onto the light's own forward axis only. This gives view-space X/Y
-        // of any world point p as exactly s.dot(p)/u.dot(p) - anchored to a
-        // FIXED frame (no per-frame-moving pivot), which is what the texel
-        // snap below needs: it only cancels panning shimmer if the grid it
-        // rounds to doesn't itself drift frame to frame (an earlier version
-        // measured X/Y relative to 'center' directly, which does drift as
-        // the camera pans, and reintroduced the shimmer the snap was meant
-        // to remove). View-space Z, in contrast, comes out as -f.dot(p) +
-        // f.dot(center) = -f.dot(p-center) - i.e. relative to 'center', not
-        // to world origin - deliberately, so the ortho near/far pair stays a
-        // small span near zero instead of sitting at this scene's actual
-        // absolute light-space depth (camera far clip here is 100000; an
-        // ortho matrix built from near/far a few tens of thousands of units
-        // from zero loses enough float32 precision in Mat4::Ortho's
-        // (far+near)/(far-near) terms to visibly break the depth compare -
-        // shadows faded/vanished at range, which is what pinning eye at the
-        // true world origin caused).
-        Vec3 eye = f * f.dot(center);
-        Mat4 lightView = Mat4::LookAt(eye, eye + f, upHint);
-
-        Vec3 lsMin(1e30f, 1e30f, 1e30f), lsMax(-1e30f, -1e30f, -1e30f);
+        // ---- Bounding SPHERE of the sub-frustum, not its light-space AABB.
+        //
+        // This is the whole stabilization, and the reason the tutorial's
+        // version crawls. An AABB fitted to the corners changes SIZE as the
+        // camera turns - the same frustum measured against a light-space
+        // axis is wider at 45 degrees than head-on. A texel is
+        // windowSize/resolution, so a window that resizes every frame means
+        // the shadow map is rasterized on a different grid every frame:
+        // every aliased edge texel lands somewhere new, and the stair-step
+        // edges boil into crawling blotches while the camera moves. Snapping
+        // that window to "its" texel grid can't fix it, because the grid
+        // being rounded to is itself moving - which is exactly what the code
+        // here used to do.
+        //
+        // A sphere has no orientation, so its radius depends only on the
+        // split distances and the camera's FOV/aspect - all constant while
+        // the camera merely moves or turns. The window is then a fixed
+        // 2r x 2r that only ever TRANSLATES, and translation alone can be
+        // cancelled exactly by snapping to whole texels. The cost is
+        // resolution: a circle circumscribing the frustum slice is bigger
+        // than a tight box, so texels are coarser. Sharp-but-boiling is the
+        // trade being refused here.
+        float radius = 0.0f;
         for (int i = 0; i < 8; ++i)
         {
-            Vec4 trf = lightView * Vec4(camFrustumCorners[i].x, camFrustumCorners[i].y, camFrustumCorners[i].z, 1.0f);
-            lsMin = lsMin.Min(Vec3(trf.x, trf.y, trf.z));
-            lsMax = lsMax.Max(Vec3(trf.x, trf.y, trf.z));
+            float d = (camFrustumCorners[i] - center).length();
+            if (d > radius) radius = d;
         }
+        // Quantize the radius too. The corners come out of a matrix multiply,
+        // so the "constant" radius still wobbles in the last float bits, and
+        // any wobble at all resizes the window and puts the crawl back.
+        radius = std::ceil(radius * 16.0f) / 16.0f;
+        if (radius < 1e-4f) radius = 1e-4f;
 
-        // Texel-snap the window's X/Y bounds to kill sub-pixel shimmer as the
-        // view camera moves - the LearnOpenGL tutorial this is ported from
-        // doesn't do this (a known limitation of that base version); shifting
-        // both min and max by the same delta snaps the window without
-        // changing its size. Needed regardless of which algorithm computes
-        // the bounds whenever they're re-fit fresh every frame like this one.
-        if (shadowMapResolution > 0)
+        const float diameter = radius * 2.0f;
+        const float texelSize = (shadowMapResolution > 0)
+                                    ? diameter / static_cast<float>(shadowMapResolution)
+                                    : 0.0f;
+
+        // The centre expressed in a light-space frame anchored at the WORLD
+        // ORIGIN - a fixed grid. Rounding against a frame that itself moves
+        // with the camera (the frustum centroid, as fit() above still uses)
+        // rounds to a moving target and cancels nothing.
+        float cx = s.dot(center);
+        float cy = u.dot(center);
+        const float cz = f.dot(center);
+        if (texelSize > 1e-8f)
         {
-            float worldTexelSizeX = (lsMax.x - lsMin.x) / static_cast<float>(shadowMapResolution);
-            float worldTexelSizeY = (lsMax.y - lsMin.y) / static_cast<float>(shadowMapResolution);
-            if (worldTexelSizeX > 1e-8f)
-            {
-                float snappedMinX = lsMin.x - std::fmod(lsMin.x, worldTexelSizeX);
-                lsMax.x += (snappedMinX - lsMin.x);
-                lsMin.x = snappedMinX;
-            }
-            if (worldTexelSizeY > 1e-8f)
-            {
-                float snappedMinY = lsMin.y - std::fmod(lsMin.y, worldTexelSizeY);
-                lsMax.y += (snappedMinY - lsMin.y);
-                lsMin.y = snappedMinY;
-            }
+            cx = std::floor(cx / texelSize) * texelSize;
+            cy = std::floor(cy / texelSize) * texelSize;
         }
+        // Only X/Y are snapped: they are what indexes the shadow map. Z is
+        // the depth range, sampled by comparison and not by texel position.
+        const Vec3 snappedCenter = s * cx + u * cy + f * cz;
 
-        // "Tune this parameter according to the scene" - LearnOpenGL's own
-        // comment. Expands whichever side of zero each bound is already on,
-        // rather than clipping - a crude but simple way to catch casters
-        // that stand outside the frustum itself without a real caster-box
-        // clip.
-        if (lsMin.z < 0.0f) lsMin.z *= zMultiplier; else lsMin.z /= zMultiplier;
-        if (lsMax.z < 0.0f) lsMax.z /= zMultiplier; else lsMax.z *= zMultiplier;
+        // Pull the light camera back past the sphere so casters standing
+        // outside the frustum, between it and the light, still write depth -
+        // the job the old zMultiplier did by inflating the fitted Z range.
+        // near stays at 0 and the whole span is a small multiple of the
+        // radius, which keeps Mat4::Ortho's (far+near)/(far-near) terms away
+        // from the float32 cliff that a range at this scene's absolute
+        // light-space depth would hit (camera far clip can be 100000; ortho
+        // near/far tens of thousands of units from zero visibly broke the
+        // depth compare, and shadows faded out at range).
+        const float backOff = radius * (zMultiplier > 1.0f ? zMultiplier : 1.0f);
+        const Vec3 eye = snappedCenter - f * backOff;
 
         CascadeFitResult result;
-        result.viewMatrix = lightView;
-        result.projMatrix = Mat4::Ortho(lsMin.x, lsMax.x, lsMin.y, lsMax.y, lsMin.z, lsMax.z);
+        result.viewMatrix = Mat4::LookAt(eye, eye + f, upHint);
+        result.projMatrix = Mat4::Ortho(-radius, radius, -radius, radius,
+                                        0.0f, backOff + diameter);
         result.viewProjMatrix = result.projMatrix * result.viewMatrix;
 
         // LearnOpenGL's tutorial shadow pass avoids acne via front-face
@@ -424,8 +431,15 @@ namespace Aurora
         // doesn't flip culling per-cascade; 0 would work too once that's
         // wired up.
         result.constantBias = 0.0015f;
-        result.normalOffsetBias = 0.0f;
-        result.texelSizeWorldSpace = 0.0f;
+        // One texel, where this used to be a hard 0. Half of what fit() uses,
+        // deliberately: enough to give the receiver's normal-offset knob
+        // something to scale (at 0 the knob multiplied zero and looked
+        // broken), conservative enough not to lift shadows off their casters.
+        result.normalOffsetBias = texelSize;
+        // Now a real number rather than 0: the window has a known fixed size,
+        // so one texel has a meaningful world size, and the receiver's
+        // normal-offset knob has something to scale.
+        result.texelSizeWorldSpace = texelSize;
 
         return result;
     }

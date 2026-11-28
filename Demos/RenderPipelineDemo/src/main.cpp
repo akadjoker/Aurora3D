@@ -55,9 +55,6 @@ int main(int, char **)
     MaterialManager &matMgr = MaterialManager::getSingleton();
     MeshManager &meshMgr = MeshManager::getSingleton();
  
-    // One surface shader for every material in the scene; materials
-    // carry no program name (see engine.plan).
-    matMgr.setSurfaceProgram("shaders/default.vert", "shaders/default.frag");
 
     // Procedural cube, orange.
     Mesh *cubeMesh = meshMgr.createBox("demo_cube", 2.0f, 2.0f, 2.0f);

@@ -335,6 +335,11 @@ void RenderSystem::uploadCameraUniforms()
         if (numLoc >= 0)
             mBoundProgram->setUniform1i(numLoc, (mShadowMap && mShadowMap->getShadowMapArray())
                                                     ? mShadowMap->getNumCascades() : 0);
+
+        // Também todos os draws, e pela mesma razão que o de cima: desligar o
+        // debug tem de apagar o valor anterior, não deixá-lo pendurado.
+        GLint dbgLoc = mBoundProgram->getUniformLocation("uDebugShowCascades");
+        if (dbgLoc >= 0) mBoundProgram->setUniform1f(dbgLoc, mDebugShowCascades ? 1.0f : 0.0f);
     }
 
     if (mShadowMap && mShadowMap->getShadowMapArray())
@@ -426,6 +431,7 @@ void RenderSystem::applyPass(Pass* pass)
     bool haveColorTex = false;
     bool haveLightmapTex = false;
     bool haveCausticTex = false;
+    bool haveDetailTex = false;
     bool haveNormalTex = false;
     bool haveSpecularTex = false;
     bool haveMetallicRoughnessTex = false;
@@ -447,6 +453,7 @@ void RenderSystem::applyPass(Pass* pass)
             }
             else if (tu.samplerName == "uLightmapTex") haveLightmapTex = true;
             else if (tu.samplerName == "uCausticTex") haveCausticTex = true;
+            else if (tu.samplerName == "uDetailTex") haveDetailTex = true;
             else if (tu.samplerName == "uNormalTex") haveNormalTex = true;
             else if (tu.samplerName == "uSpecularTex") haveSpecularTex = true;
             else if (tu.samplerName == "uMetallicRoughnessTex") haveMetallicRoughnessTex = true;
@@ -485,6 +492,8 @@ void RenderSystem::applyPass(Pass* pass)
     if (roughnessLoc >= 0) mBoundProgram->setUniform1f(roughnessLoc, pass->getRoughness());
     GLint aoLoc = mBoundProgram->getUniformLocation("uAO");
     if (aoLoc >= 0) mBoundProgram->setUniform1f(aoLoc, pass->getAmbientOcclusion());
+    GLint alphaTestLoc = mBoundProgram->getUniformLocation("uAlphaTest");
+    if (alphaTestLoc >= 0) mBoundProgram->setUniform1f(alphaTestLoc, pass->getAlphaTest());
 
     GLint texScaleLoc = mBoundProgram->getUniformLocation("uTexScale");
     if (texScaleLoc >= 0) mBoundProgram->setUniform2f(texScaleLoc, colorTexScaleX, colorTexScaleY);
@@ -501,6 +510,8 @@ void RenderSystem::applyPass(Pass* pass)
     // avoids stale per-material booleans when tools swap maps at runtime.
     GLint useColorLoc = mBoundProgram->getUniformLocation("uUseColorTex");
     if (useColorLoc >= 0) mBoundProgram->setUniform1i(useColorLoc, haveColorTex ? 1 : 0);
+    GLint useDetailLoc = mBoundProgram->getUniformLocation("uUseDetailTex");
+    if (useDetailLoc >= 0) mBoundProgram->setUniform1i(useDetailLoc, haveDetailTex ? 1 : 0);
     GLint useCausticLoc = mBoundProgram->getUniformLocation("uUseCausticTex");
     if (useCausticLoc >= 0) mBoundProgram->setUniform1i(useCausticLoc, haveCausticTex ? 1 : 0);
     GLint useLightmapLoc = mBoundProgram->getUniformLocation("uUseLightmapTex");
@@ -659,6 +670,9 @@ void RenderSystem::applyPass(Pass* pass)
     GLint ambLoc = mBoundProgram->getUniformLocation("uAmbient");
     if (ambLoc >= 0)
         mBoundProgram->setUniform3f(ambLoc, mAmbientColour.x, mAmbientColour.y, mAmbientColour.z);
+    GLint ambFillLoc = mBoundProgram->getUniformLocation("uAmbientFill");
+    if (ambFillLoc >= 0)
+        mBoundProgram->setUniform1f(ambFillLoc, mAmbientFill);
 
     // Plain named uniform (not ACT_CAMERA_POSITION, which needs a per-
     // material setNamedAutoConstant registration) - forward_lighting.glsl's

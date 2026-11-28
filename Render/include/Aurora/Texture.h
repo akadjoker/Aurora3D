@@ -20,6 +20,11 @@ enum PixelFormat
     PF_UNKNOWN = 0,
     PF_R8G8B8,
     PF_R8G8B8A8,
+    // Igual ao anterior mas marcado como sRGB: o hardware converte para
+    // linear na amostragem. Cores autoradas (albedo, emissive) estao em sRGB;
+    // dados (normais, metallic/roughness, AO) NAO - converte-los estragaria
+    // os valores.
+    PF_SRGB8A8,
     PF_A8R8G8B8,  // GL_BGRA
     PF_R8,
     PF_DEPTH16,
@@ -62,6 +67,7 @@ public:
     // for depth, matching the previous hardcoded behaviour).
     void setFilter(TextureFilter filter) { mFilter = filter; }
     void setAddressMode(TextureAddressMode mode) { mAddressMode = mode; }
+    TextureAddressMode getAddressMode() const { return mAddressMode; }
 
     bool loadFromMemory(int width, int height, PixelFormat format, const void* data);
 
@@ -69,7 +75,9 @@ public:
     // through Aurora::FileSystem (same search-path convention as shaders),
     // and uploads it as PF_R8G8B8A8. Always forces 4 channels on decode so
     // callers don't need to branch on source format.
-    bool loadFromFile(const std::string& name);
+    // srgb: a textura contem cor autorada e deve ser convertida para linear
+    // ao ser amostrada. Falso para mapas de dados (normais, MR, AO).
+    bool loadFromFile(const std::string& name, bool srgb = false);
 
     // Floating-point equirectangular environment source. Decoded through
     // stb_image and uploaded without clamping HDR values.

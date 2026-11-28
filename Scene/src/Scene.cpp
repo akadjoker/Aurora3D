@@ -6,6 +6,8 @@
 #include "Aurora/Light.h"
 #include "Aurora/Batch.h"
 #include "Aurora/Shadow/CascadedShadowMap.h"
+#include "Aurora/ImageBasedLighting.h"
+#include "Aurora/Texture.h"
 #include "Aurora/Shadow/PSSMSplitCalculator.h"
 #include "Aurora/Shadow/FocusedShadowCameraSetup.h"
 #include "Aurora/Scene/SkeletalMesh.h"
@@ -48,6 +50,7 @@ namespace Aurora
                 // actual sun disc/direct light is disabled.
                 mSunLight.setDirection(sunDirectionFromHour(0.0f));
                 mSunLight.setVisible(false);
+                applyAmbientForSun();
                 return;
             }
 
@@ -73,10 +76,113 @@ namespace Aurora
             // Below the horizon the sun contributes nothing; leaving it
             // "visible" would still cost a CSM update every frame.
             mSunLight.setVisible(day > 0.0f);
+
+            applyAmbientForSun();
+        }
+
+        void Scene::setAmbientColour(const Vec3 &c)
+        {
+            mAmbientBase = c;
+            applyAmbientForSun();
+        }
+
+        void Scene::applyAmbientForSun()
+        {
+            // O ambiente e luz do ceu, nao do sol: cai com o sol mas nunca a
+            // zero (a noite ha lua/estrelas, e a zero as sombras ficavam pretas
+            // absolutas em vez de azuis). O piso de 12% e o mesmo valor que a
+            // sky procedural usa para o ceu nocturno.
+            const float hour = (mSunHour < 0.0f) ? 0.0f : mSunHour;
+            const Vec3 dir = sunDirectionFromHour(hour);
+            const float sunHeight = -dir.y;
+            const float day = Clamp((sunHeight + 0.08f) / 0.33f, 0.0f, 1.0f);
+            const float level = 0.12f + 0.88f * day;
+
+            // Ao nascer/por do sol o ceu que ilumina a cena esta laranja de um
+            // lado e azul do outro; empurrar o vermelho e cortar o azul da esse
+            // ambiente quente sem precisar de sondas.
+            const float warm = (1.0f - day) * (day > 0.0f ? 1.0f : 0.0f);
+            mAmbientColour = Vec3(mAmbientBase.x * level * (1.0f + 0.30f * warm),
+                                  mAmbientBase.y * level * (1.0f + 0.05f * warm),
+                                  mAmbientBase.z * level * (1.0f - 0.25f * warm));
+        }
+
+        void Scene::setEnvironment(const std::string &hdrPath, bool alsoSetSky)
+        {
+            // So guardamos o pedido: construir os mapas precisa de um
+            // RenderSystem (sao varios passes de render), e nesta altura ainda
+            // nao ha nenhum. render() trata disso na primeira passagem.
+            mEnvironmentPath = hdrPath;
+            mEnvironmentToSky = alsoSetSky;
+            mEnvironmentPending = !hdrPath.empty();
+            if (hdrPath.empty() && mEnvironment)
+            {
+                mEnvironment->release();
+                delete mEnvironment;
+                mEnvironment = nullptr;
+            }
+        }
+
+        void Scene::buildEnvironment(RenderSystem &rs)
+        {
+            mEnvironmentPending = false;
+
+            // Pedir um ambiente e pedir tambem um ceu; se a construcao falhar,
+            // cair no procedural em vez de ficar sem ceu nenhum. Sem isto, um
+            // HDR que nao carrega dava uma cena sem fundo e sem pista do
+            // porque - so o clear colour.
+            struct SkyFallback
+            {
+                Sky *sky;
+                bool wanted;
+                bool ok;
+                ~SkyFallback() { if (wanted && !ok) sky->setProcedural(); }
+            } skyFallback{&mSky, mEnvironmentToSky, false};
+
+            Texture *hdr = TextureManager::getSingleton().getByName(mEnvironmentPath);
+            if (!hdr)
+            {
+                hdr = TextureManager::getSingleton().createManual(mEnvironmentPath);
+                if (!hdr->loadHDRFromFile(mEnvironmentPath))
+                {
+                    Log::error("Scene: nao consegui ler o ambiente '%s'", mEnvironmentPath.c_str());
+                    return;
+                }
+            }
+
+            ImageBasedLighting *ibl = new ImageBasedLighting();
+            if (!ibl->create(rs, hdr))
+            {
+                Log::error("Scene: falhou a construir o IBL de '%s'", mEnvironmentPath.c_str());
+                delete ibl;
+                return;
+            }
+
+            if (mEnvironment)
+            {
+                mEnvironment->release();
+                delete mEnvironment;
+            }
+            mEnvironment = ibl;
+
+            // O ceu que se ve passa a ser o ambiente que ilumina - se fossem
+            // diferentes, os reflexos contradiziam o fundo.
+            if (mEnvironmentToSky && mEnvironment->getEnvironmentMap())
+            {
+                mSky.setSkyBox(mEnvironment->getEnvironmentMap());
+                skyFallback.ok = mSky.isActive();
+            }
+
+            Log::info("Scene: ambiente '%s' pronto", mEnvironmentPath.c_str());
         }
 
         Scene::~Scene()
         {
+            if (mEnvironment)
+            {
+                mEnvironment->release();
+                delete mEnvironment;
+            }
             for (GameObject *go : mGameObjects)
                 delete go;
             delete mShadowVolumeMesh; // owns mShadowVolumeSubMesh, which owns mShadowVolumeBuffer
@@ -202,7 +308,15 @@ namespace Aurora
             applyPendingRemoves();
             rs.setSunLight(&mSunLight);
             rs.setAmbientColour(mAmbientColour);
+            rs.setAmbientFill(mAmbientFill);
             rs.setUnlit(mRenderMode == RM_UNLIT);
+
+            // Primeiro frame com um ambiente pedido: construi-lo agora, que ja
+            // ha RenderSystem para os passes de conversao.
+            if (mEnvironmentPending)
+                buildEnvironment(rs);
+            rs.setImageBasedLighting(mEnvironment);
+            rs.setIBLIntensity(mEnvironmentIntensity);
 
             // Collected once per frame, regardless of octree/camera state -
             // both queuing paths (octree hits and the plain tree walk) need
@@ -921,7 +1035,7 @@ namespace Aurora
 
         void Scene::updateShadowMaps(RenderSystem &rs, CascadedShadowMap &csm,
                                      Material *casterMaterial, float aspect, float lambda,
-                                     ShadowFitMode fitMode)
+                                     ShadowFitMode fitMode, float maxDistance)
         {
             if (!mActiveCamera || !mSunLight.isVisible() || !mSunLight.getCastShadows())
                 return;
@@ -934,6 +1048,21 @@ namespace Aurora
             Mat4 proj = mActiveCamera->getProjectionMatrix(aspect);
             float camNear = mActiveCamera->getNearClip();
             float camFar = mActiveCamera->getFarClip();
+
+            // As cascatas cobrem até onde há SOMBRAS, não até onde a câmara
+            // vê. Um far clip de 6000 numa cena de 3700 fazia a última
+            // cascata gastar 873->6000 em céu vazio e a penúltima esticar
+            // 224->873 sobre a geometria toda - texels enormes onde importa.
+            // Só encolhe: pedir mais do que a câmara vê não inventa alcance.
+            //
+            // frustumFar tem de continuar a ser o far clip VERDADEIRO: os
+            // cantos do frustum lá em baixo são interpolados entre o plano
+            // near e o plano far reais, e a fracção t de cada split é medida
+            // nessa mesma recta. Medi-la contra um far encurtado punha cada
+            // sub-frustum longe de onde o split realmente cai.
+            const float frustumFar = camFar;
+            if (maxDistance > 0.0f && maxDistance > camNear && maxDistance < camFar)
+                camFar = maxDistance;
 
             Frustum fullFrustum;
             fullFrustum.build(view, proj);
@@ -959,8 +1088,8 @@ namespace Aurora
 
             for (int cascade = 0; cascade < numCascades; ++cascade)
             {
-                float t0 = (splits[cascade] - camNear) / (camFar - camNear);
-                float t1 = (splits[cascade + 1] - camNear) / (camFar - camNear);
+                float t0 = (splits[cascade] - camNear) / (frustumFar - camNear);
+                float t1 = (splits[cascade + 1] - camNear) / (frustumFar - camNear);
 
                 Vec3 subCorners[8];
                 for (int i = 0; i < 4; ++i)

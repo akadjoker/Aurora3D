@@ -96,6 +96,11 @@ SkeletalMesh* MeshManager::loadSkeletal(const std::string& name, const std::stri
     }
     skel->mMesh = mesh;
 
+    // Same reason as in load(): without tangents a normal map is silently
+    // ignored. A skinned mesh goes through this path, not load(), so it needs
+    // its own call - Sinbad's MCF carries no tangent stream.
+    generateTangents(mesh);
+
     if (!skeletonLink.empty())
     {
         std::string skelFile = dirOf(mcfFile) + skeletonLink;
@@ -113,7 +118,7 @@ SkeletalMesh* MeshManager::loadSkeletal(const std::string& name, const std::stri
     if (FileSystem::getSingleton().exists(materialPath))
     {
         std::map<std::string, Material*> bindings;
-        if (!MaterialSerializer::loadSimpleLibrary(materialPath, bindings))
+        if (!MaterialSerializer::loadMeshLibrary(materialPath, bindings))
             Log::error("MeshManager: failed to load material library '%s'", materialPath.c_str());
         else
             for (const auto& binding : bindings)
@@ -186,6 +191,14 @@ Mesh* MeshManager::load(const std::string& name, const std::string& filename, st
         return nullptr;
     }
 
+    // Tangents are derived data, and a normal map is silently ignored without
+    // them (the shader checks the tangent's length and falls back to the
+    // geometric normal). Generating them here rather than per-format means a
+    // material can ask for a normal map regardless of where the mesh came
+    // from; it's a no-op when the file already carried tangents, and it adds
+    // a separate stream so nothing already in the buffers is disturbed.
+    generateTangents(mesh);
+
     // Sibling "<file>.materials.json" (Aurora::Scene::MaterialSerializer),
     // applied uniformly regardless of mesh format (.mesh/.obj/.mcf) - a
     // material library binds by the mesh's own real submesh material slot
@@ -197,7 +210,7 @@ Mesh* MeshManager::load(const std::string& name, const std::string& filename, st
     if (FileSystem::getSingleton().exists(materialPath))
     {
         std::map<std::string, Material*> bindings;
-        if (!MaterialSerializer::loadSimpleLibrary(materialPath, bindings))
+        if (!MaterialSerializer::loadMeshLibrary(materialPath, bindings))
         {
             Log::error("MeshManager: failed to load material library '%s'", materialPath.c_str());
             remove(name);

@@ -2,6 +2,10 @@
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 3) in vec2 aTexCoord;
+// Segundo conjunto de UVs - lightmaps tem o seu proprio unwrap, independente
+// do tiling da textura base. Zero quando a malha nao o traz, o que e inofensivo
+// porque nesse caso tambem nao ha lightmap ligado.
+layout(location = 4) in vec2 aTexCoord2;
 layout(location = 8) in vec4 aTangent; // xyz tangent, w handedness sign (see MeshManager::generateTangents)
 layout(location = 9) in vec4 aBlendWeights;
 layout(location = 10) in vec4 aBlendIndices;
@@ -23,6 +27,7 @@ out vec3 vWorldPos;
 out vec3 vNormal;
 out vec4 vTangent;
 out vec2 vUV;
+out vec2 vUV2;
 out float vViewDepth;
 
 void main()
@@ -48,6 +53,7 @@ void main()
     vNormal = normalMat * localNormal;
     vTangent = vec4(normalMat * localTangent, aTangent.w);
     vUV = aTexCoord;
+    vUV2 = aTexCoord2;
 
     vec4 viewPos = uView * worldPos;
     vViewDepth = -viewPos.z;

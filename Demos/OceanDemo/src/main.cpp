@@ -74,7 +74,6 @@ int main(int, char **)
     MeshManager &meshMgr = MeshManager::getSingleton();
     TextureManager &texMgr = TextureManager::getSingleton();
 
-    matMgr.registerProgramKind("ocean", "shaders/ocean.vert", "shaders/ocean.frag");
 
     // The environment cube, shared by the ocean's reflection and the sky -
     // "cubic_texture morning.jpg" in both Ocean2_Cg and the SkyBox material.
@@ -117,29 +116,8 @@ int main(int, char **)
     // camera; culling either one punches holes in the surface.
     oceanPass->setCullingMode(CULL_NONE);
 
-    // Ocean.material's Ocean2_Cg parameters, verbatim.
-    GpuProgramParameters *vp = oceanPass->getVertexProgramParameters();
-    vp->setNamedAutoConstant("uTime", ACT_TIME);
-    vp->setNamedConstant("uBumpScale", 0.2f);
-    // vec2 uniforms: the 3-float overload would issue glUniform3f and the
-    // driver rejects it. The array form dispatches on the count instead.
-    const float textureScale[2] = {25.0f, 26.0f};
-    const float bumpSpeed[2] = {0.015f, 0.005f};
-    vp->setNamedConstant("uTextureScale", textureScale, 2);
-    vp->setNamedConstant("uBumpSpeed", bumpSpeed, 2);
-    vp->setNamedConstant("uWaveFreq", 0.028f);
-    vp->setNamedConstant("uWaveAmp", 1.8f);
-
-    GpuProgramParameters *fp = oceanPass->getFragmentProgramParameters();
-    fp->setNamedConstant("uDeepColor", 0.0f, 0.3f, 0.5f);
-    fp->setNamedConstant("uShallowColor", 0.0f, 1.0f, 1.0f);
-    fp->setNamedConstant("uReflectionColor", 0.95f, 1.0f, 1.0f);
-    fp->setNamedConstant("uReflectionAmount", 1.0f);
-    fp->setNamedConstant("uReflectionBlur", 0.0f);
-    fp->setNamedConstant("uWaterAmount", 0.3f);
-    fp->setNamedConstant("uFresnelPower", 5.0f);
-    fp->setNamedConstant("uFresnelBias", 0.328f);
-    fp->setNamedConstant("uHdrMultiplier", 0.471f);
+    // Wave/colour/fresnel constants now come from the program catalog
+    // (assets/shaders/programs.default.json, program "ocean").
 
     // One point light on a pivot, rotating 30 deg/s about X from a 35 deg
     // base - OceanDemo.h's mLightPivots/mLightSpeeds/mLightRotationAxes.

@@ -67,19 +67,13 @@ int main(int, char **)
     // light above the scene at (-10, 40, 20) with white specular.
     scene.setSunHour(10.0f);
     scene.setAmbientColour(Vec3(0.3f, 0.3f, 0.3f));
-    scene.getSky().setProcedural();
+    scene.setEnvironment("textures/hdr/dresden_square.hdr");
 
     MaterialManager &matMgr = MaterialManager::getSingleton();
     MeshManager &meshMgr = MeshManager::getSingleton();
-    // Shared material library - the equivalent of Ogre's Examples.material.
-    // Loading it registers every entry in MaterialManager by its own name, so
-    // anything below can just ask for "Examples/Rockwall" the way
-    // CharacterSample.h asks floor->setMaterialName("Examples/Rockwall").
     if (!MaterialSerializer::loadSimpleLibrary("materials/examples.materials.json"))
         Log::error("CharacterDemo: could not load the shared material library");
 
-    // The point light from CharacterSample.h - the sun still drives the sky,
-    // this is the one that actually keys the character.
     GameObject *lightGo = scene.create("KeyLight");
     lightGo->setPosition(Vec3(-10.0f, 40.0f, 20.0f));
     Light &keyLight = lightGo->addComponent<LightComponent>()->getLight();
@@ -109,9 +103,7 @@ int main(int, char **)
               sinbad->getClips().size());
 
     GameObject *sinbadGo = scene.create("Sinbad");
-    // Sinbad's mesh is modelled around the origin (measured bounds: feet at
-    // y = -4.97), so he has to be lifted to stand on the ground plane rather
-    // than be buried to the waist in it.
+
     sinbadGo->setPosition(Vec3(0.0f, 4.97f, 0.0f));
     sinbadGo->addComponent<MeshRenderer>()->setMesh(sinbad->getMesh());
     sinbadGo->setPosition(Vec3(0.0f, 5.0f, 0.0f));
@@ -121,13 +113,10 @@ int main(int, char **)
     int currentClip = 0;
     animator->play(kClips[currentClip]);
 
-    // Shadows: the entire setup. Scene owns the cascade map and the caster
-    // material, runs the depth passes and binds the map around the main pass.
+ 
     scene.getShadows().enable(2048, 4);
 
-    // CharacterSample.h: createPlane("floor", ..., 100, 100, 10, 10, true, 1,
-    // 10, 10, UNIT_Z) with Examples/Rockwall, and it does NOT cast shadows -
-    // a flat floor can only shadow itself, which just costs depth precision.
+ 
     Mesh *floorMesh = meshMgr.createPlane("floor", 100.0f, 100.0f, 10.0f, 10, 10);
     Material *floorMat = matMgr.getByName("Examples/Rockwall");
     if (floorMat)
@@ -165,9 +154,7 @@ int main(int, char **)
             }
         }
 
-        // Both of these are pure context - same mesh, same material, same
-        // shader. This is the "show me the animation with nothing in the way"
-        // case, and it costs no asset edits.
+ 
         if (Input::IsKeyPressed(KEY_U))
             scene.setRenderMode(scene.getRenderMode() == Aurora::Scene::Scene::RM_LIT
                                     ? Aurora::Scene::Scene::RM_UNLIT

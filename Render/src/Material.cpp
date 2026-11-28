@@ -310,24 +310,18 @@ Material* MaterialManager::createFlatColor(const std::string& name, const Vec3& 
     return material;
 }
 
-void MaterialManager::setSurfaceProgram(const std::string& vertexFile, const std::string& fragmentFile)
+void MaterialManager::registerProgram(const std::string& name,
+                                      const std::string& vertexFile,
+                                      const std::string& fragmentFile,
+                                      const std::unordered_map<std::string, std::vector<float>>& params,
+                                      const std::unordered_map<std::string, AutoConstantType>& autoParams)
 {
-    // Registered under a reserved kind name so it shares createFromProgram()'s
-    // caching; callers never spell this name.
-    registerProgramKind("__surface", vertexFile, fragmentFile);
-}
-
-Material* MaterialManager::createSurface(const std::string& name)
-{
-    // The engine ships a standard surface shader, so nothing has to be
-    // configured for a scene to draw: assets/shaders/standard.* handles
-    // skinned/static, shadowed/unshadowed, lightmapped or not, lit or unlit,
-    // all from uniforms the renderer sets out of mesh and scene state.
-    // setSurfaceProgram() is an OVERRIDE for a project that wants different
-    // shading - not boilerplate every demo must repeat.
-    if (mProgramKinds.find("__surface") == mProgramKinds.end())
-        setSurfaceProgram("shaders/standard.vert", "shaders/standard.frag");
-    return createFromProgram(name, "__surface");
+    ProgramKind kind;
+    kind.vertexFile = vertexFile;
+    kind.fragmentFile = fragmentFile;
+    kind.params = params;
+    kind.autoParams = autoParams;
+    mProgramKinds[name] = kind;
 }
 
 void MaterialManager::registerProgramKind(const std::string& program, const std::string& vertexFile,
@@ -365,6 +359,21 @@ Material* MaterialManager::createFromProgram(const std::string& name, const std:
     Pass* pass = material->createTechnique()->createPass();
     pass->setVertexProgram(vsName);
     pass->setFragmentProgram(fsName);
+
+    // The catalog's default_params. Applied to both stages: bindParameters()
+    // only sets uniforms the linked program actually declares, so a value
+    // meant for the vertex side is simply ignored by the fragment side and
+    // the caller never has to know which stage owns which name.
+    for (const auto& kv : it->second.params)
+    {
+        pass->getVertexProgramParameters()->setNamedConstant(kv.first, kv.second.data(), kv.second.size());
+        pass->getFragmentProgramParameters()->setNamedConstant(kv.first, kv.second.data(), kv.second.size());
+    }
+    for (const auto& kv : it->second.autoParams)
+    {
+        pass->getVertexProgramParameters()->setNamedAutoConstant(kv.first, kv.second);
+        pass->getFragmentProgramParameters()->setNamedAutoConstant(kv.first, kv.second);
+    }
     pass->setDepthWrite(true);
     pass->setDepthCheck(true);
     return material;

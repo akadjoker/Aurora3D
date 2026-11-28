@@ -193,6 +193,13 @@ public:
     void setAmbientOcclusion(float v) { mAO = v; }
     float getAmbientOcclusion() const { return mAO; }
 
+    // Alpha testing: fragmentos com alfa abaixo deste limiar sao descartados.
+    // 0 = desligado. E um campo e nao um named constant de proposito - os
+    // uniforms mantem o valor entre draws, por isso um material que nao o
+    // escrevesse herdaria o limiar do material anterior e ficaria com buracos.
+    void setAlphaTest(float threshold) { mAlphaTest = threshold; }
+    float getAlphaTest() const { return mAlphaTest; }
+
     // Rebinds an already-added unit to a different texture (e.g. a
     // post-process pass switching its input to the previous stage's output
     // every frame). No-op if 'unit' was never added via addTextureUnit().
@@ -283,6 +290,7 @@ private:
     float mMetallic = 0.0f;
     float mRoughness = 1.0f;
     float mAO = 1.0f;
+    float mAlphaTest = 0.0f;
 };
 
 class Technique
@@ -449,17 +457,20 @@ public:
     void registerProgramKind(const std::string& program, const std::string& vertexFile,
                              const std::string& fragmentFile);
 
-    // OVERRIDE the standard surface shader. Optional: createSurface() falls
-    // back to assets/shaders/standard.* on its own, so a scene draws with no
-    // setup at all. A material never names a program - it carries surface
-    // data and the renderer decides what draws it (engine.plan, "THE
-    // ARCHITECTURE"). Skinning, shadows, lightmap and unlit are all driven by
-    // uniforms the renderer sets from mesh and scene state, so one program
-    // already covers every combination; override only to change the *look*.
-    void setSurfaceProgram(const std::string& vertexFile, const std::string& fragmentFile);
-    // Creates a material bound to the surface program above. This is what a
-    // material library uses when its entry names no program at all.
-    Material* createSurface(const std::string& name);
+    // Registers one entry of the program catalog (assets/shaders/
+    // programs.default.json). Materials reference these by NAME and never see
+    // a file path; adding a shader is editing that catalog, not the engine.
+    void registerProgram(const std::string& name,
+                         const std::string& vertexFile,
+                         const std::string& fragmentFile,
+                         const std::unordered_map<std::string, std::vector<float>>& params,
+                         const std::unordered_map<std::string, AutoConstantType>& autoParams);
+
+    bool hasProgram(const std::string& name) const
+    { return mProgramKinds.find(name) != mProgramKinds.end(); }
+
+    // The program a material gets when it names none. Always "standard".
+    static const char* defaultProgramName() { return "standard"; }
 
     // Advances every loaded material's texture frame animations (see
     // Pass::setTextureUnitAnimated()). Call once per frame - global, not
@@ -471,7 +482,15 @@ private:
     MaterialManager() {}
     std::unordered_map<std::string, Material*> mMaterials;
 
-    struct ProgramKind { std::string vertexFile, fragmentFile; };
+    struct ProgramKind
+    {
+        std::string vertexFile, fragmentFile;
+        // Defaults declared by the program catalog, applied to every material
+        // built from this program. Uniform names live HERE - the catalog is a
+        // shader's own datasheet - never in a material.
+        std::unordered_map<std::string, std::vector<float>> params;
+        std::unordered_map<std::string, AutoConstantType> autoParams;
+    };
     std::unordered_map<std::string, ProgramKind> mProgramKinds;
 };
 

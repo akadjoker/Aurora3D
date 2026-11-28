@@ -329,6 +329,46 @@ target_compile_definitions(CharacterDemo PRIVATE
 )
 target_link_libraries(CharacterDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
 
+# SponzaDemo - o cenário padrão da indústria para testar iluminação: 25
+# materiais com normal maps autorados, gerados do .mtl.
+set(SPONZA_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/SponzaDemo)
+add_executable(SponzaDemo
+    ${SPONZA_DEMO_DIR}/src/main.cpp
+)
+target_include_directories(SponzaDemo PRIVATE
+    ${SCENE_DIR}/src
+)
+target_compile_definitions(SponzaDemo PRIVATE
+    AURORA_ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+)
+target_link_libraries(SponzaDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
+
+# CascadeShadowDemo - banco de ensaio das cascade shadow maps: um plano
+# grande e vazio com objectos espalhados até ao alcance da vista, e todos os
+# knobs (bias, fit, lambda, resolução, nº de cascatas) ligados a teclas.
+set(CASCADE_SHADOW_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/CascadeShadowDemo)
+add_executable(CascadeShadowDemo
+    ${CASCADE_SHADOW_DEMO_DIR}/src/main.cpp
+)
+target_include_directories(CascadeShadowDemo PRIVATE
+    ${SCENE_DIR}/src
+)
+target_compile_definitions(CascadeShadowDemo PRIVATE
+    AURORA_ENGINE_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+)
+target_link_libraries(CascadeShadowDemo Aurora AuroraPlatform ${AURORA_SCENE_WHOLE_ARCHIVE})
+
+# GuiDemo - banco de ensaio visual do Aurora::UI. Ao contrario do
+# GUISmokeTest (logica, sem render loop e sem interaccao), isto monta o
+# chrome completo e abre varias janelas ao mesmo tempo, cada uma com um grupo
+# de widgets, para se poder clicar/arrastar/redimensionar e ver o resultado.
+# O primeiro argumento escolhe o Skin (classic/metallic/burning/dark).
+set(GUI_DEMO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Demos/GuiDemo)
+add_executable(GuiDemo
+    ${GUI_DEMO_DIR}/src/main.cpp
+)
+target_link_libraries(GuiDemo Aurora AuroraPlatform AuroraUI)
+
 # PBRSceneDemo, RenderShadowDemo, DeferredShadowDemo - deprecated, moved to
 # Demos/Deprecated/ (still SDLPlatformWindow-based, not ported to Device
 # yet). No CMake targets until they're migrated.

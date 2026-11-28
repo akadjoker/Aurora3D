@@ -19,6 +19,7 @@ uniform vec2 uLightSpotCos;     // x=inner cos, y=outer cos
 uniform mat4 uView;
 uniform vec3 uCameraPosition;
 uniform vec3 uAmbientColour;
+uniform float uAmbientFill;
 uniform float uDebugShowCascades;
 uniform vec3 uSunDirection;
 uniform float uSunVisible;
@@ -96,6 +97,9 @@ void main()
         vec3 indirect = uUseIBL ?
             Aurora_EvaluateIBL(albedo, metallic, roughness, emissiveAO.a, N, V) :
             albedo * uAmbientColour * emissiveAO.a;
+        // Piso de luz por cima do IBL - ver RenderSystem::setAmbientFill.
+        if (uAmbientFill > 0.0 && uUseIBL)
+            indirect += albedo * uAmbientColour * emissiveAO.a * uAmbientFill;
         FragColor = vec4(indirect + emissiveAO.rgb, 1.0);
         return;
     }
